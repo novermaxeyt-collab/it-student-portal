@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl" class="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="البوابة الطلابية لشعبة B — قسم تقنيات المعلومات، المرحلة الأولى، الدراسة المسائية — بإدارة محسن." />
+  <meta name="description" content="بوابة شعبة B — قسم تقنيات المعلومات، المرحلة الأولى، بإدارة محسن." />
   <title>بوابة شعبة B — قسم تقنيات المعلومات</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,20 +12,22 @@
   <link rel="stylesheet" href="styles/portal.css" />
 </head>
 <body>
-  <a href="#mainContent" class="skip-link">تخطي إلى المحتوى الرئيسي</a>
+  <a href="#mainContent" class="skip-link">تخطي إلى المحتوى</a>
 
   <header class="site-header">
     <div class="container header-inner">
-      <a href="#home" class="brand-link" aria-label="العودة إلى الرئيسية">
-        <img src="assets/logo.png" alt="شعار قسم تقنيات المعلومات" class="brand-logo" width="40" height="40" />
-        <div style="min-width:0;">
-          <div class="brand-title">
-            <span id="portalBrandTitle" class="wrap-anywhere">بوابة شعبة B</span>
-            <span class="brand-badge">IT-1 • B</span>
+      <div class="header-start">
+        <a href="#home" class="brand-link" aria-label="الرئيسية">
+          <img src="assets/logo.png" alt="شعار تقنيات المعلومات" class="brand-logo" width="36" height="36" />
+          <div class="brand-text">
+            <div class="brand-title">
+              <span id="portalBrandTitle" class="truncate">بوابة شعبة B</span>
+              <span class="brand-badge">IT-1</span>
+            </div>
+            <p id="portalBrandSub" class="brand-sub">تقنيات المعلومات — مسائي 2026 / 2027</p>
           </div>
-          <p id="portalBrandSub" class="brand-sub wrap-anywhere">قسم تقنيات المعلومات — مسائي 2026 / 2027</p>
-        </div>
-      </a>
+        </a>
+      </div>
 
       <nav class="desktop-nav" aria-label="التنقل الرئيسي">
         <a href="#home" data-route="home" class="nav-link" id="nav-home"></a>
@@ -37,8 +39,8 @@
       </nav>
 
       <div class="header-actions">
-        <span id="baghdadClockChip" class="clock-chip" aria-label="الوقت الحالي بتوقيت بغداد">--:-- بغداد</span>
-        <button type="button" id="themeToggleBtn" class="btn btn-icon" aria-label="تبديل المظهر الفاتح والداكن"></button>
+        <span id="baghdadClockChip" class="clock-chip" aria-label="توقيت بغداد">--:--</span>
+        <button type="button" id="themeToggleBtn" class="btn btn-icon" aria-label="تبديل المظهر"></button>
         <a href="admin.html" class="btn btn-sm" id="adminPortalLink"></a>
       </div>
     </div>
@@ -46,25 +48,22 @@
 
   <main id="mainContent" class="site-main" tabindex="-1">
     <div class="container" id="appRoot">
-      <p role="status" class="empty-state">جارٍ تحميل بوابة شعبة B…</p>
+      <p role="status" class="empty-state">جارٍ تحميل البوابة…</p>
     </div>
   </main>
 
-  <footer class="site-footer">
+  <footer class="site-footer has-mobile-nav">
     <div class="container footer-inner">
-      <div>
-        <div id="footerCredit" class="footer-credit">بإدارة محسن</div>
-        <div class="footer-meta">بوابة طلابية غير رسمية لشعبة B — المرحلة الأولى، قسم تقنيات المعلومات (الدراسة المسائية)</div>
-      </div>
+      <div id="footerCredit" class="footer-credit">بإدارة محسن</div>
       <div class="row-wrap footer-meta">
-        <span id="footerSemesterMeta" class="mono">2026 / 2027 — الفصل الأول</span>
+        <span>شعبة B · المرحلة الأولى</span>
         <span aria-hidden="true">•</span>
-        <span class="mono">Asia/Baghdad</span>
+        <span id="footerSemesterMeta" class="mono">2026 / 2027</span>
       </div>
     </div>
   </footer>
 
-  <nav class="mobile-nav" aria-label="التنقل السريع للجوال">
+  <nav class="mobile-nav" aria-label="التنقل السريع">
     <div class="mobile-nav-grid">
       <a href="#home" data-route="home" class="mob-link" id="mob-home"></a>
       <a href="#courses" data-route="courses" class="mob-link" id="mob-courses"></a>

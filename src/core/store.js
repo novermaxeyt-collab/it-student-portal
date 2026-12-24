@@ -713,6 +713,64 @@ export class PortalStore {
     return validation;
   }
 
+  /**
+   * Copy fixed group numbers & members (1..4) from one course to another in the active semester
+   * while keeping topics, dates, statuses, and attachments 100% independent per course.
+   */
+  async copyFixedSeminarRoster(fromSubjectId, toSubjectId) {
+    const actor = this._requirePermission('manageSeminars');
+    if (!COURSE_IDS.includes(fromSubjectId) || !COURSE_IDS.includes(toSubjectId)) {
+      throw new Error('المادة المختارة غير صالحة.');
+    }
+    if (fromSubjectId === toSubjectId) {
+      throw new Error('اختر مادة مختلفة لنسخ الكروبات منها.');
+    }
+    const semId = this.state.portalSettings.activeSemesterId;
+    const sourceGroups = this.state.seminars
+      .filter(g => !g.deletedAt && g.subjectId === fromSubjectId && g.semesterId === semId)
+      .sort((a, b) => (a.groupNumber || 0) - (b.groupNumber || 0));
+    if (!sourceGroups.length) {
+      throw new Error('المادة المصدر لا تحتوي كروبات محفوظة بعد.');
+    }
+
+    const now = this._nowIso();
+    let copied = 0;
+    for (const sg of sourceGroups) {
+      const exists = this.state.seminars.some(g =>
+        !g.deletedAt && g.subjectId === toSubjectId && g.semesterId === semId && g.groupNumber === sg.groupNumber
+      );
+      if (exists) continue;
+      const cloned = {
+        id: `sem-${toSubjectId.toLowerCase()}-${semId}-g${sg.groupNumber}`,
+        subjectId: toSubjectId,
+        semesterId: semId,
+        groupNumber: sg.groupNumber,
+        members: [...sg.members],
+        topic: '',
+        topicSource: 'instructor_assigned',
+        turnOrder: sg.groupNumber,
+        scheduledDateISO: null,
+        previousDateISO: null,
+        postponementReason: '',
+        status: 'unscheduled',
+        notes: '',
+        attachments: [],
+        publishStatus: 'published',
+        createdAt: now,
+        updatedAt: now,
+        updatedBy: actor.displayName
+      };
+      this.state.seminars.push(cloned);
+      await this._syncCollectionDoc('seminars', cloned.id, cloned);
+      copied++;
+    }
+
+    this._logActivity(actor, 'copy_seminar_roster', 'seminar_batch', toSubjectId, `نسخ ${copied} كروب ثابت من ${fromSubjectId} إلى ${toSubjectId}`);
+    this._persistLocal();
+    this._notify();
+    return { copied };
+  }
+
   async saveScheduleSlot(slotPatch) {
     const actor = this._requirePermission('editSchedule');
     if (!COURSE_IDS.includes(slotPatch.subjectId)) throw new Error('المادة غير صالحة.');

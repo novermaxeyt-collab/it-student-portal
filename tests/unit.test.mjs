@@ -345,6 +345,16 @@ test('5.2 Strict max-4 member cap, cross-course allowed, same-course duplicate b
   assert.equal(found[0].id, g1.id);
   assert.equal(listPublicSeminars(store.state.seminars, { subjectId: 'AP101' })[0].attachments.length, 0);
   assert.equal(stripPrivateContactFields({ members: ['س'], phone: '07701234567' }).phone, undefined);
+
+  // Copy fixed seminar roster from PF101 to HR101 keeps topics/dates/attachments independent!
+  const copied = await store.copyFixedSeminarRoster('PF101', 'HR101');
+  assert.equal(copied.copied, 1);
+  const hrGroup = store.state.seminars.find(g => g.subjectId === 'HR101' && g.groupNumber === 1);
+  assert.ok(hrGroup);
+  assert.deepEqual(hrGroup.members, g1.members);
+  assert.equal(hrGroup.topic, '');
+  assert.equal(hrGroup.scheduledDateISO, null);
+  assert.equal(hrGroup.attachments.length, 0);
 });
 
 // ============================================================================

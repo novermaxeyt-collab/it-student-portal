@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl" class="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>لوحة إدارة بوابة شعبة B — بإدارة محسن</title>
+  <title>إدارة بوابة شعبة B — بإدارة محسن</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -14,39 +14,39 @@
   <a href="#adminMain" class="skip-link">تخطي إلى لوحة الإدارة</a>
 
   <header class="site-header">
-    <div class="container header-inner" style="max-width:100%; padding-inline:16px;">
-      <div class="row-wrap" style="gap:10px;">
-        <button type="button" id="mobileSidebarToggle" class="btn btn-icon btn-sm" aria-label="فتح قائمة أقسام الإدارة" style="display:none;"></button>
+    <div class="container header-inner" style="max-width:100%;">
+      <div class="header-start">
+        <button type="button" id="mobileSidebarToggle" class="btn btn-icon show-mobile-only" aria-label="قائمة الإدارة" hidden></button>
         <a href="index.html" class="brand-link">
-          <img src="assets/logo.png" alt="شعار قسم تقنيات المعلومات" class="brand-logo" width="38" height="38" />
-          <div>
+          <img src="assets/logo.png" alt="شعار تقنيات المعلومات" class="brand-logo" width="34" height="34" />
+          <div class="brand-text">
             <div class="brand-title">
-              <span>لوحة إدارة بوابة شعبة B</span>
+              <span class="truncate">إدارة شعبة B</span>
               <span class="brand-badge">Admin</span>
             </div>
-            <p class="brand-sub">إدارة مستقلة لشعبة B — ثلاث صلاحيات فقط</p>
+            <p class="brand-sub">لوحة التحكم الموحدة</p>
           </div>
         </a>
       </div>
 
       <div class="header-actions">
-        <a href="index.html" class="btn btn-sm" id="backToPortalBtn"></a>
-        <button type="button" id="themeToggleBtn" class="btn btn-icon btn-sm" aria-label="تبديل المظهر"></button>
-        <button type="button" id="adminLogoutBtn" class="btn btn-sm btn-danger" hidden></button>
+        <a href="index.html" class="btn btn-sm" id="backToPortalBtn" aria-label="بوابة الطلبة"></a>
+        <button type="button" id="themeToggleBtn" class="btn btn-icon" aria-label="تبديل المظهر"></button>
+        <button type="button" id="adminLogoutBtn" class="btn btn-sm btn-danger" aria-label="تسجيل الخروج" hidden></button>
       </div>
     </div>
   </header>
 
   <div id="adminRoot" style="flex:1;">
-    <div class="container" style="padding-block:48px;">
+    <div class="container" style="padding-block:40px;">
       <p role="status" class="empty-state">جارٍ تحميل لوحة الإدارة…</p>
     </div>
   </div>
 
-  <footer class="site-footer" style="padding-bottom:20px;">
+  <footer class="site-footer">
     <div class="container footer-inner">
       <div class="footer-credit" id="adminFooterCredit">بإدارة محسن</div>
-      <div class="footer-meta">لوحة إدارة بوابة شعبة B — تسجيل الدخول محصور بالإدارة فقط</div>
+      <div class="footer-meta">إدارة بوابة شعبة B</div>
     </div>
   </footer>
 
