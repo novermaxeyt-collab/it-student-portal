@@ -1,0 +1,8 @@
+skills/
+.env
+.env.*
+*serviceAccount*.json
+firebase/functions/node_modules/
+node_modules/
+.firebase/
+*.log

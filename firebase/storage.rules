@@ -1,0 +1,60 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isActiveAdmin() {
+      return request.auth != null
+        && firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid))
+        && firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data.active == true
+        && firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data.role in ['owner', 'rep', 'assistant'];
+    }
+
+    function isOwner() {
+      return isActiveAdmin()
+        && firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data.role == 'owner';
+    }
+
+    function isAllowedMime() {
+      return request.resource.contentType in [
+        'application/pdf',
+        'image/png',
+        'image/jpeg',
+        'image/webp',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      ];
+    }
+
+    function isSafeSize() {
+      return request.resource.size > 0 && request.resource.size <= 20 * 1024 * 1024;
+    }
+
+    // Published Section B course materials, math board images, and seminar attachments
+    match /section-b/published/{category}/{subjectId}/{fileName} {
+      allow read: if true;
+      allow write: if isActiveAdmin()
+        && category in ['materials', 'math', 'seminars']
+        && subjectId in ['PF101', 'AP101', 'MP101', 'MT101', 'HR101', 'EN101']
+        && isAllowedMime()
+        && isSafeSize();
+      allow delete: if isOwner();
+    }
+
+    // Draft uploads — strictly Admin-only read/write (never public!)
+    match /section-b/drafts/{allPaths=**} {
+      allow read: if isActiveAdmin();
+      allow write: if isActiveAdmin() && isAllowedMime() && isSafeSize();
+      allow delete: if isActiveAdmin();
+    }
+
+    // Backups — Owner-only
+    match /section-b/backups/{allPaths=**} {
+      allow read, write: if isOwner();
+    }
+
+    // Deny everything else
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

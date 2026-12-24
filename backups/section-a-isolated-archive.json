@@ -1,0 +1,73 @@
+{
+  "schemaVersion": "1.0.0",
+  "archivedAt": "2026-12-24T18:50:00+03:00",
+  "purpose": "Isolated non-destructive backup of legacy Section A records and legacy shared sample records prior to migrating portal exclusively to Section B.",
+  "sourceRepo": "https://github.com/novermaxeyt-collab/it-student-portal",
+  "isolatedSectionA": {
+    "schedule": [
+      { "id": "sch-1", "subjectId": "PF101", "section": "A", "day": 0, "start": "14:30", "end": "16:30", "timeLabel": "02:30 - 04:30 م", "room": "ITM01" },
+      { "id": "sch-2", "subjectId": "AP101", "section": "A", "day": 0, "start": "16:30", "end": "18:30", "timeLabel": "04:30 - 06:30 م", "room": "Lab 02 & 03" },
+      { "id": "sch-3", "subjectId": "MP101", "section": "A", "day": 1, "start": "14:30", "end": "16:30", "timeLabel": "02:30 - 04:30 م", "room": "ITM01" },
+      { "id": "sch-4", "subjectId": "MT101", "section": "A", "day": 1, "start": "16:30", "end": "18:30", "timeLabel": "04:30 - 06:30 م", "room": "ITM01" },
+      { "id": "sch-7", "subjectId": "HR101", "section": "A", "day": 3, "start": "14:30", "end": "16:30", "timeLabel": "02:30 - 04:30 م", "room": "ITM01" },
+      { "id": "sch-8", "subjectId": "EN101", "section": "A", "day": 3, "start": "16:30", "end": "18:30", "timeLabel": "04:30 - 06:30 م", "room": "ITM01" }
+    ],
+    "announcements": [
+      {
+        "id": "ann-2",
+        "title": "تذكير مختبر Applications Packages 1 في Lab 02 & 03",
+        "body": "على طلبة شعبة A الحضور قبل موعد المحاضرة بعشر دقائق يوم الأحد ومراجعة التمارين العملية الخاصة بالمحاضرة الأولى.",
+        "section": "A",
+        "subjectId": "AP101",
+        "priority": "urgent",
+        "pinned": true,
+        "isDemo": true,
+        "date": "2026-12-10",
+        "attachment": "تمرين-المختبر-01.pdf",
+        "author": "ممثل شعبة A"
+      }
+    ],
+    "materials": [
+      {
+        "id": "mat-2",
+        "title": "دليل المختبر العملي: الدوال الشرطية والجداول في Excel",
+        "subjectId": "AP101",
+        "section": "A",
+        "type": "lab_sheet",
+        "fileName": "AP101_Lab01_Excel.pdf",
+        "size": "2.4 MB",
+        "date": "2026-12-07",
+        "isDemo": true
+      }
+    ],
+    "events": [
+      {
+        "id": "evt-1",
+        "title": "كوز تجريبي — الخوارزميات والمخططات الانسيابية",
+        "type": "quiz",
+        "subjectId": "PF101",
+        "section": "A",
+        "dateISO": "2026-12-13T14:30:00+03:00",
+        "room": "ITM01",
+        "isDemo": true
+      }
+    ],
+    "admins": [
+      { "id": "adm-repa", "name": "ممثل شعبة A", "email": "rep-a@it-portal.local", "role": "section_rep", "section": "A", "canPublishGlobal": false, "active": true }
+    ],
+    "driveFindings": [
+      {
+        "folder": "توزيع السمنرات (داخل مجلد د. قحطان)",
+        "url": "https://drive.google.com/drive/folders/1CG1Ok3Huts_8DZ4PtuNMuz9PIYbyRBtm",
+        "file": "SEMINAR GROUP FOR GROUP A IN EVENING STUDIES.pdf",
+        "fileUrl": "https://drive.google.com/file/d/11A1VAfe5pXHcYcroS--uU7TyAI3eBTdj/view",
+        "reason": "Belongs to Group A — excluded from Section B portal and preserved here for reference."
+      }
+    ]
+  },
+  "legacySharedItemsReviewed": [
+    { "id": "ann-1", "section": "ALL", "disposition": "Retired (described old A/B section switcher)." },
+    { "id": "ann-4", "section": "ALL", "disposition": "Retired (compared Section A ITM01 vs Section B ITM02; Section B room ITM02 is shown directly in Section B schedule)." },
+    { "id": "evt-4", "section": "ALL", "disposition": "Retired (demo placeholder event)." }
+  ]
+}

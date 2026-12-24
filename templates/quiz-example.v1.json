@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "quiz.v1",
+  "id": "mt101-sets-intervals-practice-01",
+  "subjectId": "MT101",
+  "semesterId": "2026-2027-s1",
+  "title": "اختبار تدريبي: مجموعات الأعداد والفترات والمتباينات",
+  "description": "اختبار تدريبي لمراجعة المفاهيم الأساسية في مجموعات الأعداد والفترات (للتدريب الشخصي فقط وليس درجة رسمية).",
+  "instructions": "أجب عن جميع الأسئلة ثم اضغط تسليم لعرض نتيجتك الفورية والتفسير لكل سؤال.",
+  "sourceAttribution": "مستند إلى ملفات مجلد د. إبراهيم: Number_Sets_EN_AR.pdf و Intervals_and_Inequalities_typed.pdf",
+  "answerVisibility": "after_submit",
+  "hideAnswersBeforeSubmit": false,
+  "questions": [
+    {
+      "id": "mt-q1",
+      "type": "single_choice",
+      "prompt": "أي من الأعداد التالية ينتمي إلى مجموعة الأعداد النسبية ولا ينتمي إلى الأعداد الصحيحة؟",
+      "options": [
+        { "id": "opt1", "text": "-7" },
+        { "id": "opt2", "text": "3/4" },
+        { "id": "opt3", "text": "0" },
+        { "id": "opt4", "text": "√2" }
+      ],
+      "correctOptionId": "opt2",
+      "points": 2,
+      "explanation": "العدد 3/4 كسر نسبي غير صحيح، بينما -7 و 0 أعداد صحيحة، و √2 عدد غير نسبي.",
+      "reference": "Number_Sets_EN_AR.pdf"
+    },
+    {
+      "id": "mt-q2",
+      "type": "true_false",
+      "prompt": "في الفترة المغلقة [a, b] يكون العددان a و b داخلين ضمن الفترة.",
+      "options": [
+        { "id": "true", "text": "صح" },
+        { "id": "false", "text": "خطأ" }
+      ],
+      "correctOptionId": "true",
+      "points": 2,
+      "explanation": "الأقواس المربعة [ ] تعني أن طرفي الفترة داخلان ضمن المجموعة (a ≤ x ≤ b).",
+      "reference": "Intervals_and_Inequalities_typed.pdf"
+    },
+    {
+      "id": "mt-q3",
+      "type": "single_choice",
+      "prompt": "ما الصيغة المكافئة للفترة النصف مفتوحة (2, 6] على شكل متباينة؟",
+      "options": [
+        { "id": "a", "text": "2 ≤ x ≤ 6" },
+        { "id": "b", "text": "2 < x < 6" },
+        { "id": "c", "text": "2 < x ≤ 6" },
+        { "id": "d", "text": "2 ≤ x < 6" }
+      ],
+      "correctOptionId": "c",
+      "points": 2,
+      "explanation": "القوس المفتوح عند 2 يعني (2 < x) والقوس المغلق عند 6 يعني (x ≤ 6).",
+      "reference": "Intervals_and_Inequalities_typed.pdf"
+    },
+    {
+      "id": "mt-q4",
+      "type": "short_text",
+      "prompt": "اكتب باختصار الفرق بين الفترة المفتوحة (a, b) والفترة المغلقة [a, b].",
+      "modelAnswer": "الفترة المفتوحة لا تشمل الطرفين a و b، بينما الفترة المغلقة تشمل الطرفين a و b.",
+      "points": 2,
+      "explanation": "هذا السؤال للمراجعة الذاتية: قارن إجابتك بالإجابة النموذجية.",
+      "reference": "Intervals_and_Inequalities_typed.pdf"
+    }
+  ]
+}

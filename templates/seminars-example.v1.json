@@ -1,0 +1,40 @@
+{
+  "schemaVersion": "seminars.v1",
+  "subjectId": "PF101",
+  "semesterId": "2026-2027-s1",
+  "groups": [
+    {
+      "id": "sem-pf101-demo-g1",
+      "subjectId": "PF101",
+      "groupNumber": 1,
+      "members": [
+        "نموذج طالب 1",
+        "نموذج طالب 2",
+        "نموذج طالب 3"
+      ],
+      "topic": "مقدمة في الخوارزميات والمخططات الانسيابية",
+      "topicSource": "instructor_assigned",
+      "turnOrder": 1,
+      "scheduledDateISO": "2027-01-07T14:30:00+03:00",
+      "status": "scheduled",
+      "notes": "مثال توضيحي للاستيراد — استبدله بالأسماء الحقيقية لشعبة B قبل النشر.",
+      "attachments": []
+    },
+    {
+      "id": "sem-pf101-demo-g2",
+      "subjectId": "PF101",
+      "groupNumber": 2,
+      "members": [
+        "نموذج طالب 4",
+        "نموذج طالب 5"
+      ],
+      "topic": "الحلقات التكرارية في لغات البرمجة",
+      "topicSource": "group_reserved",
+      "turnOrder": 2,
+      "scheduledDateISO": null,
+      "status": "unscheduled",
+      "notes": "بانتظار تحديد موعد الإلقاء من التدريسي.",
+      "attachments": []
+    }
+  ]
+}

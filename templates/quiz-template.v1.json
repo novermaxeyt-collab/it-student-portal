@@ -1,0 +1,51 @@
+{
+  "schemaVersion": "quiz.v1",
+  "id": "pf101-quiz-template-01",
+  "subjectId": "PF101",
+  "semesterId": "2026-2027-s1",
+  "title": "عنوان الاختبار التدريبي هنا",
+  "description": "وصف مختصر لما يغطيه الاختبار والمحاضرات المرتبطة به.",
+  "instructions": "اختر الإجابة الصحيحة لكل سؤال، ثم اضغط تسليم لعرض النتيجة التدريبية.",
+  "sourceAttribution": "اسم الملف أو المحاضرة المصدر من مجلد المادة",
+  "answerVisibility": "after_submit",
+  "hideAnswersBeforeSubmit": false,
+  "questions": [
+    {
+      "id": "q1",
+      "type": "single_choice",
+      "prompt": "اكتب نص سؤال الاختيار من متعدد هنا؟",
+      "options": [
+        { "id": "a", "text": "الخيار الأول" },
+        { "id": "b", "text": "الخيار الثاني" },
+        { "id": "c", "text": "الخيار الثالث" },
+        { "id": "d", "text": "الخيار الرابع" }
+      ],
+      "correctOptionId": "a",
+      "points": 2,
+      "explanation": "تفسير مختصر لسبب صحة الإجابة.",
+      "reference": "المحاضرة الأولى"
+    },
+    {
+      "id": "q2",
+      "type": "true_false",
+      "prompt": "اكتب عبارة صح أو خطأ هنا.",
+      "options": [
+        { "id": "true", "text": "صح" },
+        { "id": "false", "text": "خطأ" }
+      ],
+      "correctOptionId": "true",
+      "points": 1,
+      "explanation": "التوضيح هنا.",
+      "reference": "المحاضرة الأولى"
+    },
+    {
+      "id": "q3",
+      "type": "short_text",
+      "prompt": "سؤال مراجعة ذاتية بإجابة نصية قصيرة.",
+      "modelAnswer": "الإجابة النموذجية التي يقارن الطالب إجابته بها للمراجعة الذاتية.",
+      "points": 2,
+      "explanation": "ملاحظة إضافية للمراجعة.",
+      "reference": "المحاضرة الثانية"
+    }
+  ]
+}

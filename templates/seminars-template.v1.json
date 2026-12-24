@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "seminars.v1",
+  "subjectId": "PF101",
+  "semesterId": "2026-2027-s1",
+  "groups": [
+    {
+      "id": "sem-pf101-g1",
+      "subjectId": "PF101",
+      "groupNumber": 1,
+      "members": [
+        "اسم الطالب الأول",
+        "اسم الطالب الثاني"
+      ],
+      "topic": "عنوان موضوع السمنار",
+      "topicSource": "instructor_assigned",
+      "turnOrder": 1,
+      "scheduledDateISO": null,
+      "status": "unscheduled",
+      "notes": "",
+      "attachments": []
+    }
+  ]
+}

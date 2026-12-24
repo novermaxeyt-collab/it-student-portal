@@ -1,0 +1,3 @@
+﻿subjectId,groupId,groupNumber,member1,member2,member3,member4,topic,topicSource,turnOrder,scheduledDateISO,status,attachmentTitle,attachmentUrl,notes
+PF101,sem-pf101-g1,1,اسم الطالب الأول,اسم الطالب الثاني,اسم الطالب الثالث,,مقدمة في الخوارزميات,instructor_assigned,1,2027-01-07T14:30:00+03:00,scheduled,,,ملاحظة اختيارية
+PF101,sem-pf101-g2,2,اسم الطالب الرابع,اسم الطالب الخامس,,,الحلقات التكرارية,group_reserved,2,,unscheduled,,,

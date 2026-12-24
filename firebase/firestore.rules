@@ -1,0 +1,159 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function adminDoc() {
+      return get(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isActiveAdmin() {
+      return isSignedIn()
+        && adminDoc().exists()
+        && adminDoc().data.active == true
+        && adminDoc().data.role in ['owner', 'rep', 'assistant'];
+    }
+
+    function isOwner() {
+      return isActiveAdmin() && adminDoc().data.role == 'owner';
+    }
+
+    function hasPerm(permKey) {
+      return isOwner()
+        || (isActiveAdmin() && adminDoc().data.permissions[permKey] == true);
+    }
+
+    function isValidCourseId(cid) {
+      return cid in ['PF101', 'AP101', 'MP101', 'MT101', 'HR101', 'EN101'];
+    }
+
+    function isValidSeminarData(data) {
+      return isValidCourseId(data.subjectId)
+        && data.members is list
+        && data.members.size() >= 1
+        && data.members.size() <= 4
+        && !('phone' in data)
+        && !('email' in data);
+    }
+
+    // 1. Public portal settings (read-only for students; owner-only writes)
+    match /settings/{docId} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+
+    // 2. Semesters & Archive metadata
+    match /semesters/{semesterId} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+
+    // 3. Courses (6 fixed Stage-1 Section B courses)
+    match /courses/{courseId} {
+      allow read: if true;
+      allow create, update: if hasPerm('manageContent') && isValidCourseId(courseId);
+      allow delete: if isOwner();
+    }
+
+    // 4. Section B Schedule (read-only for students; explicit editSchedule permission or Owner)
+    match /schedule/{slotId} {
+      allow read: if true;
+      allow write: if hasPerm('editSchedule');
+    }
+
+    // 5. Materials / Lectures / Summaries — Public reads PUBLISHED ONLY (never drafts or deleted!)
+    match /materials/{matId} {
+      allow read: if (resource.data.status == 'published' && !('deletedAt' in resource.data)) || isActiveAdmin();
+      allow create, update: if hasPerm('manageContent') && isValidCourseId(request.resource.data.subjectId);
+      allow delete: if isOwner();
+    }
+
+    // 6. Math Homework Notebook (MT101) — Public reads PUBLISHED ONLY
+    match /mathHomeworks/{hwId} {
+      allow read: if (resource.data.status == 'published' && !('deletedAt' in resource.data)) || isActiveAdmin();
+      allow create, update: if hasPerm('manageMath') && request.resource.data.subjectId == 'MT101';
+      allow delete: if isOwner();
+    }
+
+    // 7. Announcements — Public reads PUBLISHED ONLY
+    match /announcements/{annId} {
+      allow read: if (resource.data.status == 'published' && !('deletedAt' in resource.data)) || isActiveAdmin();
+      allow create, update: if hasPerm('manageContent');
+      allow delete: if isOwner();
+    }
+
+    // 8. Official Exam & Quiz Announcements — Public reads PUBLISHED ONLY
+    match /examAnnouncements/{examId} {
+      allow read: if (resource.data.publishStatus == 'published' && !('deletedAt' in resource.data)) || isActiveAdmin();
+      allow create, update: if hasPerm('manageExams') && isValidCourseId(request.resource.data.subjectId);
+      allow delete: if isOwner();
+    }
+
+    // 9. Interactive Practice Quizzes — Public reads PUBLISHED ONLY
+    match /practiceQuizzes/{quizId} {
+      allow read: if (resource.data.status == 'published' && !('deletedAt' in resource.data)) || isActiveAdmin();
+      allow create, update: if hasPerm('manageQuizzes')
+        && isValidCourseId(request.resource.data.subjectId)
+        && (request.resource.data.status != 'published' || hasPerm('importAndPublish'));
+      allow delete: if isOwner();
+    }
+
+    // 10. Protected Quiz Answer Keys (NEVER readable by unauthenticated students!)
+    match /quizKeys/{quizId} {
+      allow read: if isActiveAdmin();
+      allow write: if hasPerm('manageQuizzes');
+    }
+
+    // 11. Seminars & Groups — Strictly enforces 1..4 members at database level!
+    match /seminars/{groupId} {
+      allow read: if (resource.data.publishStatus == 'published' && !('deletedAt' in resource.data)) || isActiveAdmin();
+      allow create, update: if hasPerm('manageSeminars') && isValidSeminarData(request.resource.data);
+      allow delete: if isOwner();
+    }
+
+    // 12. Admin-only private collections (NEVER public!)
+    match /tasks/{taskId} {
+      allow read: if isActiveAdmin();
+      allow create, update: if hasPerm('manageTasks');
+      allow delete: if isOwner();
+    }
+
+    match /trash/{trashId} {
+      allow read: if isActiveAdmin();
+      allow create: if isActiveAdmin();
+      allow delete: if isOwner();
+    }
+
+    match /activityLog/{logId} {
+      allow read: if isActiveAdmin();
+      allow create: if isActiveAdmin();
+      allow update, delete: if false; // Append-only audit log
+    }
+
+    // 13. Admin Accounts & Roles — Self-read own profile; Owner reads all;
+    // Owner can update rep/assistant permissions & active state (never self-demote or promote another owner).
+    // Non-owners are strictly blocked from any write!
+    match /admins/{uid} {
+      allow read: if isOwner() || (isSignedIn() && request.auth.uid == uid);
+      allow create: if false; // Created via trusted bootstrap script or Firebase Console / Admin SDK only
+      allow update: if isOwner()
+        && resource.data.role != 'owner'
+        && request.resource.data.role in ['rep', 'assistant'];
+      allow delete: if false;
+    }
+
+    // 14. Backups metadata — Owner only
+    match /backups/{backupId} {
+      allow read, write: if isOwner();
+    }
+
+    // Deny everything else by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

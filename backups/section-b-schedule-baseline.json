@@ -1,0 +1,22 @@
+{
+  "schemaVersion": "1.0.0",
+  "section": "B",
+  "academicYear": "2026 / 2027",
+  "semester": "الفصل الأول",
+  "verifiedAgainst": [
+    "backups/pre-migration-original/index.html",
+    "https://drive.google.com/file/d/11eCzls48_cWK96kh8llx32Ym7h9cQ8bY/view (الجدول.pdf)"
+  ],
+  "conflictsFound": [],
+  "notes": [
+    "MP101 instructor spelling: website data uses 'م.م. أزهار', Drive folder uses 'أستاذة إزهار', schedule PDF uses 'م.م. ازهار'. Preserved 'م.م. أزهار' in site data and documented discrepancy for owner review."
+  ],
+  "slots": [
+    { "id": "sch-5", "subjectId": "AP101", "day": 2, "dayName": "الثلاثاء", "start": "14:30", "end": "16:30", "timeLabel": "02:30 - 04:30 م", "room": "Lab 02 & 03" },
+    { "id": "sch-6", "subjectId": "MP101", "day": 2, "dayName": "الثلاثاء", "start": "16:30", "end": "18:30", "timeLabel": "04:30 - 06:30 م", "room": "ITM01" },
+    { "id": "sch-9", "subjectId": "EN101", "day": 3, "dayName": "الأربعاء", "start": "14:30", "end": "16:30", "timeLabel": "02:30 - 04:30 م", "room": "ITM02" },
+    { "id": "sch-10", "subjectId": "HR101", "day": 3, "dayName": "الأربعاء", "start": "16:30", "end": "18:30", "timeLabel": "04:30 - 06:30 م", "room": "ITM02" },
+    { "id": "sch-11", "subjectId": "PF101", "day": 4, "dayName": "الخميس", "start": "14:30", "end": "16:30", "timeLabel": "02:30 - 04:30 م", "room": "ITM01" },
+    { "id": "sch-12", "subjectId": "MT101", "day": 4, "dayName": "الخميس", "start": "16:30", "end": "18:30", "timeLabel": "04:30 - 06:30 م", "room": "ITM01" }
+  ]
+}
