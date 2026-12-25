@@ -17,7 +17,7 @@ export function createInitialPortalState() {
   const activeSemesterId = '2026-2027-s1';
   const nowIso = '2026-12-24T18:00:00+03:00';
 
-  return {
+  const state = {
     section: PORTAL_SECTION,
     portalSettings: {
       portalName: 'بوابة شعبة B — قسم تقنيات المعلومات',
@@ -29,6 +29,7 @@ export function createInitialPortalState() {
       academicYear: '2026 / 2027',
       semesterName: 'الفصل الأول',
       footerText: 'بإدارة محسن',
+      allowOpenKeyClientQuizzes: false,
       driveRootUrl: DRIVE_REFERENCE_LINKS.rootSources,
       driveSummariesUrl: DRIVE_REFERENCE_LINKS.summariesFolder,
       curriculumGuideUrl: DRIVE_REFERENCE_LINKS.curriculumGuide,
@@ -53,6 +54,7 @@ export function createInitialPortalState() {
     schedule: SECTION_B_SCHEDULE_BASELINE.map(s => ({
       ...s,
       semesterId: activeSemesterId,
+      isDeleted: false,
       verifiedAgainstBaseline: true
     })),
 
@@ -524,6 +526,12 @@ export function createInitialPortalState() {
     practiceQuizzes: [],
 
     /**
+     * Private Quiz Answer Keys map (quizId -> { answersByQuestionId, ... }).
+     * NEVER exposed inside public practiceQuizzes documents or student projections.
+     */
+    quizKeys: {},
+
+    /**
      * Seminars & Groups — starts clean!
      * Dr. Qahtan's Drive subfolder 'توزيع السمنرات' contains only Group A's PDF,
      * so we intentionally DO NOT import Group A's names into Section B.
@@ -619,4 +627,9 @@ export function createInitialPortalState() {
       }
     ]
   };
+
+  for (const key of ['schedule', 'materials', 'mathHomeworks', 'announcements', 'tasks']) {
+    state[key] = (state[key] || []).map(item => ({ ...item, isDeleted: false }));
+  }
+  return state;
 }

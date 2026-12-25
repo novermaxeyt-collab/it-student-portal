@@ -42,6 +42,24 @@ export const PERMISSION_LABELS_AR = {
   manageTasks: 'إدارة مهام الإدارة'
 };
 
+export const COLLECTION_PERMISSION_MAP = {
+  materials: 'manageContent',
+  announcements: 'manageContent',
+  mathHomeworks: 'manageMath',
+  examAnnouncements: 'manageExams',
+  practiceQuizzes: 'manageQuizzes',
+  seminars: 'manageSeminars',
+  tasks: 'manageTasks'
+};
+
+export function permissionForCollection(collectionKey) {
+  return COLLECTION_PERMISSION_MAP[collectionKey] || 'manageContent';
+}
+
+export function isSoftDeleted(record) {
+  return Boolean(record && (record.isDeleted === true || Boolean(record.deletedAt)));
+}
+
 export const OWNER_ONLY_ACTIONS = [
   'manageAccounts',
   'changeRoles',

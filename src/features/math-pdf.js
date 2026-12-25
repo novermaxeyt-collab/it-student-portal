@@ -1,3 +1,4 @@
+import { isSoftDeleted } from '../core/rbac.js';
 import { escapeHtml } from '../core/sanitize.js';
 import { formatBaghdadDateTime, getBaghdadParts } from '../core/time.js';
 
@@ -67,7 +68,7 @@ export function selectMathHomeworksForBooklet(homeworks, {
 } = {}) {
   return (homeworks || [])
     .filter(hw => {
-      if (hw.deletedAt) return false;
+      if (isSoftDeleted(hw)) return false;
       if (semesterId && hw.semesterId !== semesterId) return false;
       if (onlyHomeworkId && hw.id !== onlyHomeworkId) return false;
       if (hw.status === 'draft' && !includeDrafts) return false;
@@ -320,8 +321,8 @@ export function buildMathBookletHtml(homeworks, {
 </head>
 <body>
   <div class="print-toolbar">
-    <span>جاهز للحفظ كملف PDF أو الطباعة (تأكد من تفعيل خيار «رسومات الخلفية» في نافذة الطباعة).</span>
-    <button type="button" class="print-btn" onclick="window.print()">حفظ كـ PDF / طباعة</button>
+    <span>معاينة للطباعة — لحفظ الملف كـ PDF استخدم نافذة طباعة المتصفح (اختر «حفظ بتنسيق PDF» وفعّل «رسومات الخلفية»).</span>
+    <button type="button" class="print-btn" onclick="window.print()">طباعة / حفظ كـ PDF عبر المتصفح</button>
   </div>
 
   <header class="cover">

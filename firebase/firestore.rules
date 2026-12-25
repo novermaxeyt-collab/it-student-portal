@@ -7,42 +7,160 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function adminDoc() {
-      return get(/databases/$(database)/documents/admins/$(request.auth.uid));
+    function adminPath() {
+      return /databases/$(database)/documents/admins/$(request.auth.uid);
+    }
+
+    function hasAdminDoc() {
+      return isSignedIn() && exists(adminPath());
+    }
+
+    function adminData() {
+      return get(adminPath()).data;
     }
 
     function isActiveAdmin() {
-      return isSignedIn()
-        && adminDoc().exists()
-        && adminDoc().data.active == true
-        && adminDoc().data.role in ['owner', 'rep', 'assistant'];
+      return hasAdminDoc()
+        && adminData().get('active', false) == true
+        && adminData().get('role', '') in ['owner', 'rep', 'assistant'];
     }
 
     function isOwner() {
-      return isActiveAdmin() && adminDoc().data.role == 'owner';
+      return isActiveAdmin() && adminData().get('role', '') == 'owner';
     }
 
     function hasPerm(permKey) {
       return isOwner()
-        || (isActiveAdmin() && adminDoc().data.permissions[permKey] == true);
+        || (isActiveAdmin()
+            && ('permissions' in adminData())
+            && adminData().permissions is map
+            && adminData().permissions.get(permKey, false) == true);
     }
 
     function isValidCourseId(cid) {
       return cid in ['PF101', 'AP101', 'MP101', 'MT101', 'HR101', 'EN101'];
     }
 
+    function isValidPublishStatus(val) {
+      return val in ['published', 'draft', 'archived'];
+    }
+
+    function isSafeHttpUrl(url) {
+      return url is string
+        && url.size() >= 8
+        && url.size() <= 2048
+        && url.matches('^https?://.*');
+    }
+
+    function isSafeAttachmentAt(list, idx) {
+      return list.size() <= idx
+        || (list[idx] is map && isSafeHttpUrl(list[idx].get('url', '')));
+    }
+
+    function isSafeAttachmentsList(data, maxCount) {
+      return !('attachments' in data)
+        || (data.attachments is list
+            && data.attachments.size() <= maxCount
+            && isSafeAttachmentAt(data.attachments, 0)
+            && isSafeAttachmentAt(data.attachments, 1)
+            && isSafeAttachmentAt(data.attachments, 2)
+            && isSafeAttachmentAt(data.attachments, 3)
+            && isSafeAttachmentAt(data.attachments, 4)
+            && (maxCount <= 5
+                || (isSafeAttachmentAt(data.attachments, 5)
+                    && isSafeAttachmentAt(data.attachments, 6)
+                    && isSafeAttachmentAt(data.attachments, 7)
+                    && isSafeAttachmentAt(data.attachments, 8)
+                    && isSafeAttachmentAt(data.attachments, 9))));
+    }
+
+    function isSafeMemberAt(members, idx) {
+      return members.size() <= idx
+        || (members[idx] is string
+            && members[idx].size() >= 1
+            && members[idx].size() <= 100
+            && !members[idx].matches('.*@.*')
+            && !members[idx].matches('.*07[0-9]{8,9}.*')
+            && !members[idx].matches('.*\\+964[0-9]{9,10}.*'));
+    }
+
     function isValidSeminarData(data) {
-      return isValidCourseId(data.subjectId)
+      return data.keys().hasOnly([
+          'id', 'subjectId', 'semesterId', 'groupNumber', 'members', 'topic',
+          'topicSource', 'turnOrder', 'scheduledDateISO', 'previousDateISO',
+          'postponementReason', 'status', 'notes', 'attachments',
+          'publishStatus', 'isDeleted', 'deletedAt', 'deletedBy',
+          'deletedByUid', 'createdAt', 'updatedAt', 'updatedBy'
+        ])
+        && isValidCourseId(data.subjectId)
+        && data.semesterId is string
+        && data.semesterId.size() >= 3
+        && data.groupNumber is int
+        && data.groupNumber >= 1
+        && data.groupNumber <= 200
+        && data.turnOrder is int
+        && data.turnOrder >= 1
+        && data.turnOrder <= 200
+        && data.status in ['unscheduled', 'scheduled', 'presented', 'postponed', 'cancelled']
+        && data.topicSource in ['instructor_assigned', 'group_reserved']
+        && isValidPublishStatus(data.publishStatus)
+        && data.isDeleted is bool
         && data.members is list
         && data.members.size() >= 1
         && data.members.size() <= 4
-        && !('phone' in data)
-        && !('email' in data);
+        && isSafeMemberAt(data.members, 0)
+        && isSafeMemberAt(data.members, 1)
+        && isSafeMemberAt(data.members, 2)
+        && isSafeMemberAt(data.members, 3)
+        && isSafeAttachmentsList(data, 5);
     }
 
-    // 1. Public portal settings (read-only for students; owner-only writes)
+    function validQuizMetadata(d) {
+      return d.keys().hasOnly(['schemaVersion','id','subjectId','semesterId','title','description',
+        'instructions','sourceAttribution','answerVisibility','hideAnswersBeforeSubmit','status',
+        'totalPoints','gradingMode','keysSeparated','isDeleted','createdAt','updatedAt','updatedBy',
+        'questionStorage','questionCount','questionRevision','deletedAt','deletedBy','deletedByUid'])
+        && d.keysSeparated == true && d.questionStorage == 'questions_v1'
+        && d.questionCount is int && d.questionCount >= 1 && d.questionCount <= 150
+        && d.questionRevision is string && d.questionRevision.size() <= 100
+        && d.title is string && d.description is string && d.instructions is string
+        && d.sourceAttribution is string && d.semesterId is string
+        && d.gradingMode in ['server_hidden_keys','client_open_key'];
+    }
+
+    function safeQuizOption(options, i) {
+      return options.size() <= i || (options[i] is map
+        && options[i].keys().hasOnly(['id','text'])
+        && options[i].id is string && options[i].text is string);
+    }
+
+    function validPublicQuestion(d) {
+      return d.keys().hasOnly(['id','prompt','type','options','points','reference','orderIndex','revision'])
+        && d.id is string && d.prompt is string && d.reference is string
+        && d.type in ['single_choice','true_false','short_text']
+        && d.points is number && d.points > 0 && d.points <= 100
+        && d.orderIndex is int && d.orderIndex >= 0 && d.orderIndex < 150
+        && d.options is list && d.options.size() <= 10
+        && safeQuizOption(d.options,0) && safeQuizOption(d.options,1)
+        && safeQuizOption(d.options,2) && safeQuizOption(d.options,3)
+        && safeQuizOption(d.options,4) && safeQuizOption(d.options,5)
+        && safeQuizOption(d.options,6) && safeQuizOption(d.options,7)
+        && safeQuizOption(d.options,8) && safeQuizOption(d.options,9);
+    }
+
+    function canAccessTrashCollection(colKey) {
+      return isOwner()
+        || (colKey in ['materials', 'announcements'] && hasPerm('manageContent'))
+        || (colKey == 'mathHomeworks' && hasPerm('manageMath'))
+        || (colKey == 'examAnnouncements' && hasPerm('manageExams'))
+        || (colKey == 'practiceQuizzes' && hasPerm('manageQuizzes'))
+        || (colKey == 'seminars' && hasPerm('manageSeminars'))
+        || (colKey == 'tasks' && hasPerm('manageTasks'));
+    }
+
+    // 1. Public portal settings — ONLY 'portal' doc is public; owner-only writes
     match /settings/{docId} {
-      allow read: if true;
+      allow read: if docId == 'portal' || isActiveAdmin();
       allow write: if isOwner();
     }
 
@@ -62,60 +180,112 @@ service cloud.firestore {
     // 4. Section B Schedule (read-only for students; explicit editSchedule permission or Owner)
     match /schedule/{slotId} {
       allow read: if true;
-      allow write: if hasPerm('editSchedule');
+      allow create, update: if hasPerm('editSchedule')
+        && isValidCourseId(request.resource.data.subjectId);
+      allow delete: if isOwner();
     }
 
-    // 5. Materials / Lectures / Summaries — Public reads PUBLISHED ONLY (never drafts or deleted!)
+    // 5. Materials / Lectures / Summaries — Public reads published & non-deleted ONLY
     match /materials/{matId} {
-      allow read: if (resource.data.status == 'published' && !('deletedAt' in resource.data)) || isActiveAdmin();
-      allow create, update: if hasPerm('manageContent') && isValidCourseId(request.resource.data.subjectId);
+      allow read: if (resource.data.status == 'published' && resource.data.isDeleted == false) || isActiveAdmin();
+      allow create, update: if hasPerm('manageContent')
+        && isValidCourseId(request.resource.data.subjectId)
+        && request.resource.data.isDeleted is bool
+        && isValidPublishStatus(request.resource.data.status);
       allow delete: if isOwner();
     }
 
-    // 6. Math Homework Notebook (MT101) — Public reads PUBLISHED ONLY
+    // 6. Math Homework Notebook (MT101) — HTTPS/Drive links only (no Base64 data URLs)
     match /mathHomeworks/{hwId} {
-      allow read: if (resource.data.status == 'published' && !('deletedAt' in resource.data)) || isActiveAdmin();
-      allow create, update: if hasPerm('manageMath') && request.resource.data.subjectId == 'MT101';
+      allow read: if (resource.data.status == 'published' && resource.data.isDeleted == false) || isActiveAdmin();
+      allow create, update: if hasPerm('manageMath')
+        && request.resource.data.subjectId == 'MT101'
+        && request.resource.data.isDeleted is bool
+        && isValidPublishStatus(request.resource.data.status)
+        && isSafeAttachmentsList(request.resource.data, 10);
       allow delete: if isOwner();
     }
 
-    // 7. Announcements — Public reads PUBLISHED ONLY
+    // 7. Announcements — Public reads published & non-deleted ONLY
     match /announcements/{annId} {
-      allow read: if (resource.data.status == 'published' && !('deletedAt' in resource.data)) || isActiveAdmin();
-      allow create, update: if hasPerm('manageContent');
+      allow read: if (resource.data.status == 'published' && resource.data.isDeleted == false) || isActiveAdmin();
+      allow create, update: if hasPerm('manageContent')
+        && request.resource.data.isDeleted is bool
+        && isValidPublishStatus(request.resource.data.status);
       allow delete: if isOwner();
     }
 
-    // 8. Official Exam & Quiz Announcements — Public reads PUBLISHED ONLY
+    // 8. Official Exam & Quiz Announcements — Public reads published & non-deleted ONLY
     match /examAnnouncements/{examId} {
-      allow read: if (resource.data.publishStatus == 'published' && !('deletedAt' in resource.data)) || isActiveAdmin();
-      allow create, update: if hasPerm('manageExams') && isValidCourseId(request.resource.data.subjectId);
+      allow read: if (resource.data.publishStatus == 'published' && resource.data.isDeleted == false) || isActiveAdmin();
+      allow create, update: if hasPerm('manageExams')
+        && isValidCourseId(request.resource.data.subjectId)
+        && request.resource.data.isDeleted is bool
+        && isValidPublishStatus(request.resource.data.publishStatus);
       allow delete: if isOwner();
     }
 
-    // 9. Interactive Practice Quizzes — Public reads PUBLISHED ONLY
+    // 9. Quiz metadata and separately validated public question documents
     match /practiceQuizzes/{quizId} {
-      allow read: if (resource.data.status == 'published' && !('deletedAt' in resource.data)) || isActiveAdmin();
+      allow read: if (resource.data.status == 'published' && resource.data.isDeleted == false && resource.data.questionStorage == 'questions_v1') || isActiveAdmin();
       allow create, update: if hasPerm('manageQuizzes')
         && isValidCourseId(request.resource.data.subjectId)
-        && (request.resource.data.status != 'published' || hasPerm('importAndPublish'));
+        && request.resource.data.isDeleted is bool
+        && isValidPublishStatus(request.resource.data.status)
+        && validQuizMetadata(request.resource.data)
+        && (request.resource.data.status != 'published'
+            || hasPerm('importAndPublish')
+            || (resource != null && resource.data.status == 'published' && request.resource.data.isDeleted == true));
       allow delete: if isOwner();
     }
 
-    // 10. Protected Quiz Answer Keys (NEVER readable by unauthenticated students!)
+    match /practiceQuizzes/{quizId}/questions/{questionId} {
+      function parentQuiz() { return get(/databases/$(database)/documents/practiceQuizzes/$(quizId)).data; }
+      function nextQuiz() { return getAfter(/databases/$(database)/documents/practiceQuizzes/$(quizId)).data; }
+      allow read: if isActiveAdmin() || (parentQuiz().status == 'published'
+        && parentQuiz().isDeleted == false && parentQuiz().questionStorage == 'questions_v1'
+        && resource.data.revision == parentQuiz().questionRevision);
+      allow create, update: if hasPerm('manageQuizzes') && validPublicQuestion(request.resource.data)
+        && request.resource.data.revision == nextQuiz().questionRevision
+        && request.resource.data.orderIndex < nextQuiz().questionCount
+        && (nextQuiz().status != 'published' || hasPerm('importAndPublish'));
+      allow delete: if hasPerm('manageQuizzes');
+    }
+
+    // 10. Protected Quiz Answer Keys (NEVER readable by unauthenticated students)
     match /quizKeys/{quizId} {
       allow read: if isActiveAdmin();
-      allow write: if hasPerm('manageQuizzes');
-    }
-
-    // 11. Seminars & Groups — Strictly enforces 1..4 members at database level!
-    match /seminars/{groupId} {
-      allow read: if (resource.data.publishStatus == 'published' && !('deletedAt' in resource.data)) || isActiveAdmin();
-      allow create, update: if hasPerm('manageSeminars') && isValidSeminarData(request.resource.data);
+      allow create, update: if hasPerm('manageQuizzes');
       allow delete: if isOwner();
     }
 
-    // 12. Admin-only private collections (NEVER public!)
+    // 10b. Open-Key Self-Study Practice Keys (opt-in on Spark via settings/portal.allowOpenKeyClientQuizzes)
+    match /practiceQuizOpenKeys/{quizId} {
+      allow read: if isActiveAdmin()
+        || (exists(/databases/$(database)/documents/settings/portal)
+            && get(/databases/$(database)/documents/settings/portal).data.get('allowOpenKeyClientQuizzes', false) == true
+            && exists(/databases/$(database)/documents/practiceQuizzes/$(quizId))
+            && get(/databases/$(database)/documents/practiceQuizzes/$(quizId)).data.status == 'published'
+            && get(/databases/$(database)/documents/practiceQuizzes/$(quizId)).data.isDeleted == false
+            && get(/databases/$(database)/documents/practiceQuizzes/$(quizId)).data.gradingMode == 'client_open_key');
+      allow create, update: if hasPerm('manageQuizzes')
+        && hasPerm('importAndPublish')
+        && request.resource.data.get('gradingMode', '') == 'client_open_key';
+      allow delete: if hasPerm('manageQuizzes') || isOwner();
+    }
+
+    // 11. Seminars & Groups — 1..4 string-only members, allowlist, zero PII, publish perm
+    match /seminars/{groupId} {
+      allow read: if (resource.data.publishStatus == 'published' && resource.data.isDeleted == false) || isActiveAdmin();
+      allow create, update: if hasPerm('manageSeminars')
+        && isValidSeminarData(request.resource.data)
+        && (request.resource.data.publishStatus != 'published'
+            || isOwner()
+            || (resource != null && resource.data.publishStatus == 'published' && request.resource.data.isDeleted == true));
+      allow delete: if isOwner();
+    }
+
+    // 12. Admin-only private collections (NEVER public)
     match /tasks/{taskId} {
       allow read: if isActiveAdmin();
       allow create, update: if hasPerm('manageTasks');
@@ -124,14 +294,28 @@ service cloud.firestore {
 
     match /trash/{trashId} {
       allow read: if isActiveAdmin();
-      allow create: if isActiveAdmin();
-      allow delete: if isOwner();
+      allow create: if canAccessTrashCollection(request.resource.data.get('collectionKey', ''));
+      allow update: if isOwner() && request.resource.data.collectionKey == resource.data.collectionKey
+        && request.resource.data.entityId == resource.data.entityId;
+      allow delete: if canAccessTrashCollection(resource.data.get('collectionKey', ''));
     }
 
     match /activityLog/{logId} {
       allow read: if isActiveAdmin();
-      allow create: if isActiveAdmin();
-      allow update, delete: if false; // Append-only audit log
+      allow create: if isActiveAdmin()
+        && request.resource.data.keys().hasOnly([
+          'id', 'actorId', 'actorName', 'actorRole', 'action',
+          'entityType', 'entityId', 'details', 'timestampISO', 'serverCreatedAt'
+        ])
+        && request.resource.data.actorId == request.auth.uid
+        && request.resource.data.actorRole == adminData().get('role', '')
+        && request.resource.data.serverCreatedAt == request.time
+        && request.resource.data.action is string
+        && request.resource.data.action.size() >= 2
+        && request.resource.data.action.size() <= 80
+        && request.resource.data.details is string
+        && request.resource.data.details.size() <= 500;
+      allow update, delete: if false;
     }
 
     // 13. Admin Accounts & Roles — Self-read own profile; Owner reads all;
@@ -148,6 +332,10 @@ service cloud.firestore {
 
     // 14. Backups metadata — Owner only
     match /backups/{backupId} {
+      allow read, write: if isOwner();
+    }
+
+    match /backupChunks/{chunkId} {
       allow read, write: if isOwner();
     }
 

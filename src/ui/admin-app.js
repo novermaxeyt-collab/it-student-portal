@@ -3,6 +3,7 @@ import {
   EXAM_STATUSES,
   EXAM_TYPES,
   MATERIAL_CATEGORIES,
+  PORTAL_BUILD_META,
   PUBLISH_STATUSES,
   SEMINAR_STATUSES,
   TOPIC_SOURCES,
@@ -10,12 +11,14 @@ import {
 } from '../core/constants.js';
 import {
   hasPermission,
+  isSoftDeleted,
   PERMISSION_KEYS,
   PERMISSION_LABELS_AR,
+  permissionForCollection,
   ROLE_LABELS_AR,
   ROLES
 } from '../core/rbac.js';
-import { escapeHtml, validateUploadFile } from '../core/sanitize.js';
+import { escapeHtml, sanitizeUrl } from '../core/sanitize.js';
 import { PortalStore } from '../core/store.js';
 import {
   baghdadLocalInputToISO,
@@ -85,9 +88,12 @@ const adminUi = {
   seminarImportFormat: 'json',
   backupRestorePreview: null,
   backupRestoreRaw: null,
+  lastRollbackSnapshot: null,
+  mathModalAttachments: [],
   includeDraftsInPdf: false,
   includeArchivedInPdf: false
 };
+let wasLoggedIn = false;
 
 const NAV_GROUPS = [
   {
@@ -131,6 +137,16 @@ function applyTheme(mode) {
 }
 
 function initChrome() {
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.dataset.portalBuild = PORTAL_BUILD_META.version;
+  }
+  if (typeof window !== 'undefined') {
+    window.__PORTAL_BUILD__ = { ...PORTAL_BUILD_META };
+  }
+  const footerMeta = document.querySelector('.site-footer .footer-meta');
+  if (footerMeta) {
+    footerMeta.innerHTML = `إدارة بوابة شعبة B · <span class="mono" dir="ltr">v${escapeHtml(PORTAL_BUILD_META.version)}</span>`;
+  }
   const saved = (() => { try { return localStorage.getItem(THEME_KEY); } catch { return null; } })();
   applyTheme(saved || 'dark');
   document.getElementById('themeToggleBtn')?.addEventListener('click', () => {
@@ -139,7 +155,7 @@ function initChrome() {
   const backBtn = document.getElementById('backToPortalBtn');
   if (backBtn) backBtn.innerHTML = `${icon('chevronRight', 15)}<span>البوابة</span>`;
   const logoutBtn = document.getElementById('adminLogoutBtn');
-  if (logoutBtn) logoutBtn.innerHTML = `${icon('logout', 15)}<span class="hide-xs">خروج</span>`;
+  if (logoutBtn) logoutBtn.innerHTML = `${icon('logout', 15)}<span>خروج</span>`;
   const menuBtn = document.getElementById('mobileSidebarToggle');
   if (menuBtn) menuBtn.innerHTML = icon('menu', 18);
 
@@ -160,36 +176,62 @@ function downloadJsonFile(obj, filename) {
 // LOGIN SCREEN (Crisp High Contrast, Concise Copy)
 // ============================================================================
 function renderLoginScreen() {
-  const isFirebase = store.mode === 'firebase';
+  if (!store.authChecked) {
+    return `<div class="container" style="max-width:460px; padding-block:48px;"><p role="status" class="empty-state">جارٍ التحقق من حالة الجلسة…</p></div>`;
+  }
+
+  const mode = store.mode;
+  const authErrHtml = store.authError
+    ? `<div class="callout callout-danger" role="alert">${icon('alert', 16)}<span>${escapeHtml(store.authError)}</span></div>`
+    : '';
+
+  if (mode === 'unconfigured') {
+    return `
+      <div class="container" style="max-width:500px; padding-block:32px;">
+        <section class="card card-pad stack">
+          <div class="row-between">
+            <span class="badge badge-warn">${icon('alert', 14)} الإدارة غير مفعّلة بعد</span>
+          </div>
+          <h1 style="margin:0; font-size:1.2rem;">لم يتم ربط مشروع Firebase</h1>
+          <p class="field-hint" style="margin:0;">لا يمكن تسجيل دخول الإدارة أو حفظ بيانات مشتركة قبل إضافة إعدادات تطبيق الويب (<code>firebaseConfig</code>) في ملف <code>config.js</code> وتفعيل Firebase Authentication.</p>
+          <a href="index.html" class="btn btn-sm">العودة إلى بوابة الطلبة</a>
+        </section>
+      </div>
+    `;
+  }
+
+  const isFirebase = mode === 'firebase';
   return `
-    <div class="container" style="max-width:480px; padding-block:28px;">
+    <div class="container" style="max-width:460px; padding-block:28px;">
       <section class="card card-pad stack">
         <div class="row-between">
           <span class="badge badge-accent">${icon('shield', 14)} دخول الإدارة</span>
-          <span class="badge">${isFirebase ? 'Firebase Auth' : 'معاينة محلية'}</span>
+          <span class="badge mono">${isFirebase ? escapeHtml(store.firebaseConfig?.projectId || 'Firebase') : 'معاينة تطوير محلية'} · v${escapeHtml(PORTAL_BUILD_META.version)}</span>
         </div>
         <div>
-          <h1 style="margin:0; font-size:1.25rem;">لوحة إدارة شعبة B</h1>
-          <p class="field-hint" style="margin:4px 0 0;">محصورة بمحسن والممثل ومساعد الممثل.</p>
+          <h1 style="margin:0; font-size:1.22rem;">تسجيل دخول إدارة شعبة B</h1>
+          <p class="field-hint" style="margin:4px 0 0;">محصور بحسابات الإدارة الثلاثة فقط: محسن (المالك)، ممثل الشعبة، ومساعد الممثل.</p>
         </div>
+
+        ${authErrHtml}
 
         ${isFirebase ? `
           <form id="firebaseLoginForm" class="stack-sm">
             <div class="field">
               <label for="loginEmail" class="field-label">البريد الإلكتروني</label>
-              <input id="loginEmail" name="email" type="email" class="input" required autocomplete="username" dir="ltr" />
+              <input id="loginEmail" name="email" type="email" class="input" required autocomplete="username" dir="ltr" placeholder="name@example.com" />
             </div>
             <div class="field">
               <label for="loginPassword" class="field-label">كلمة المرور</label>
               <input id="loginPassword" name="password" type="password" class="input" required autocomplete="current-password" dir="ltr" />
             </div>
-            <button type="submit" class="btn btn-primary">تسجيل الدخول</button>
-            <button type="button" id="resetPasswordBtn" class="btn btn-ghost btn-sm">استعادة كلمة المرور</button>
+            <button type="submit" id="firebaseLoginSubmitBtn" class="btn btn-primary">تسجيل الدخول</button>
+            <button type="button" id="resetPasswordBtn" class="btn btn-ghost btn-sm">نسيت كلمة المرور؟ إرسال رابط استعادة</button>
           </form>
         ` : `
           <div class="callout callout-warn">
             ${icon('alert', 16)}
-            <span>وضع معاينة محلي (الحفظ على جهازك فقط حتى ربط Firebase في <code>config.js</code>).</span>
+            <span>وضع التطوير المحلي (<code>?devPreview=1</code>) — معزول تماماً عن الإنتاج ولا يظهر للزوار على GitHub Pages.</span>
           </div>
           <div class="stack-sm">
             ${store.state.admins.map(adm => `
@@ -239,6 +281,7 @@ function renderSeminarsTab(st, admin) {
       <div class="row-between">
         <div>
           <h1 style="margin:0; font-size:1.25rem;">السمنرات والكروبات الثابتة</h1>
+        <p class="field-hint">فحص تكرار الأسماء مبدئي؛ النشر والتعديلات المنشورة تحتاج اعتماد محسن بعد مراجعة كشف المادة والفصل. يحفظ الممثل والمساعد مسودات للمراجعة.</p>
           <div class="field-hint">اختر المادة ثم رقم الكروب لتحديد موعد التقديم أو تعديل الأعضاء والموضوع والحالة.</div>
         </div>
       </div>
@@ -366,6 +409,9 @@ function renderSeminarsTab(st, admin) {
           ${activeGroup?.previousDateISO ? `<div class="field-hint">الموعد السابق قبل التأجيل: ${escapeHtml(formatBaghdadDateTime(activeGroup.previousDateISO))} ${activeGroup.postponementReason ? `(${escapeHtml(activeGroup.postponementReason)})` : ''}</div>` : ''}
 
           <div class="row-wrap" style="padding-top:6px;">
+            ${admin.role === ROLES.OWNER ? `<label class="field-label">اعتماد النشر بعد مراجعة كشف المادة والفصل
+              <select name="publishStatus" class="select"><option value="draft" ${activeGroup?.publishStatus !== 'published' ? 'selected' : ''}>مسودة للمراجعة</option><option value="published" ${activeGroup?.publishStatus === 'published' ? 'selected' : ''}>اعتمدت الأسماء والنشر</option></select>
+            </label>` : '<span class="field-hint">يحفظ التعديل كمسودة بانتظار اعتماد محسن.</span>'}
             <button type="button" id="saveInlineSeminarBtn" class="btn btn-primary">${icon('check', 16)}<span>حفظ بيانات وموعد كروب #${selNum}</span></button>
           </div>
         </form>
@@ -550,18 +596,19 @@ function renderMaterialsTab(st) {
 
 function renderMathTab(st) {
   const semId = st.portalSettings.activeSemesterId;
-  const hws = st.mathHomeworks.filter(h => !h.deletedAt && h.semesterId === semId).sort((a, b) => (a.orderIndex || a.number) - (b.orderIndex || b.number));
+  const hws = st.mathHomeworks.filter(h => !isSoftDeleted(h) && h.semesterId === semId).sort((a, b) => (a.orderIndex || a.number) - (b.orderIndex || b.number));
   return `
     <div class="stack">
       <div class="row-between">
         <h1 style="margin:0; font-size:1.25rem;">واجبات الرياضيات (${hws.length})</h1>
         <div class="row-wrap">
-          <button type="button" class="btn btn-sm" id="adminExportMathPdfBtn">${icon('printer', 15)}<span>تصدير PDF</span></button>
+          <button type="button" class="btn btn-sm" id="adminExportMathPdfBtn">${icon('printer', 15)}<span>معاينة للطباعة / PDF</span></button>
           <button type="button" class="btn btn-primary btn-sm" id="addMathHwBtn">${icon('plus', 15)}<span>واجب جديد</span></button>
         </div>
       </div>
+      <div class="field-hint">التصدير يفتح نسخة HTML جاهزة للطباعة عبر حوار المتصفح («حفظ بتنسيق PDF»). المرفقات تعتمد روابط Google Drive / HTTPS فقط (لا صور Base64 داخل Firestore).</div>
       <div class="row-wrap field-hint">
-        <label class="row-wrap" style="cursor:pointer;"><input type="checkbox" id="pdfIncludeDraftsChk" ${adminUi.includeDraftsInPdf ? 'checked' : ''} /><span>تضمين المسودات في PDF</span></label>
+        <label class="row-wrap" style="cursor:pointer;"><input type="checkbox" id="pdfIncludeDraftsChk" ${adminUi.includeDraftsInPdf ? 'checked' : ''} /><span>تضمين المسودات في الطباعة</span></label>
         <label class="row-wrap" style="cursor:pointer;"><input type="checkbox" id="pdfIncludeArchivedChk" ${adminUi.includeArchivedInPdf ? 'checked' : ''} /><span>تضمين المؤرشف</span></label>
       </div>
       <div class="stack-sm">
@@ -572,9 +619,10 @@ function renderMathTab(st) {
                 <span class="badge badge-accent mono">واجب #${escapeHtml(hw.number)}</span>
                 <span class="badge ${hw.solutionStatus === 'complete' ? 'badge-ok' : 'badge-warn'}">${hw.solutionStatus === 'complete' ? 'محلول' : 'الحل ناقص'}</span>
                 <span class="badge">${escapeHtml(PUBLISH_STATUSES[hw.status] || hw.status)}</span>
+                ${(hw.attachments || []).length ? `<span class="badge mono">${hw.attachments.length} مرفق</span>` : ''}
               </div>
               <div class="row-wrap">
-                <button type="button" class="btn btn-sm" data-export-one-hw="${escapeHtml(hw.id)}">PDF</button>
+                <button type="button" class="btn btn-sm" data-export-one-hw="${escapeHtml(hw.id)}">طباعة / PDF</button>
                 <button type="button" class="btn btn-sm" data-edit-hw="${escapeHtml(hw.id)}">تعديل</button>
                 <button type="button" class="btn btn-sm btn-danger" data-del-hw="${escapeHtml(hw.id)}">حذف</button>
               </div>
@@ -642,14 +690,25 @@ function renderExamsTab(st) {
 
 function renderQuizzesTab(st, admin) {
   const semId = st.portalSettings.activeSemesterId;
-  const rows = st.practiceQuizzes.filter(q => !q.deletedAt && q.semesterId === semId);
+  const rows = st.practiceQuizzes.filter(q => !isSoftDeleted(q) && q.semesterId === semId);
   const canPublish = hasPermission(admin, 'importAndPublish');
   const prev = adminUi.quizImportPreview;
+  const allowOpenKey = st.portalSettings.allowOpenKeyClientQuizzes === true;
   return `
     <div class="stack">
       <div class="row-between">
         <h1 style="margin:0; font-size:1.25rem;">الاختبارات التدريبية (${rows.length})</h1>
         <button type="button" class="btn btn-primary btn-sm" id="addManualQuizBtn">${icon('plus', 15)}<span>اختبار يدوي</span></button>
+      </div>
+
+      <div class="callout callout-warn">
+        ${icon('alert', 16)}
+        <div>
+          <strong>ملاحظة الأمان في المرحلة الحالية (Spark):</strong>
+          مفاتيح الإجابات مفصولة دائماً عن <code>practiceQuizzes</code> وتُحفظ في <code>quizKeys</code>.
+          نمط إخفاء الإجابات قبل التسليم (<code>score_only</code>) <strong>معطّل حالياً</strong> لأنه يتطلب دالة خلفية (<code>gradePracticeQuiz</code>) على خطة Blaze.
+          نمط التدريب مفتوح الإجابات (<code>after_submit / immediate</code>): <strong>${allowOpenKey ? 'مفعّل حالياً بموافقة المالك' : 'غير مفعّل بعد — يمكن للمالك تفعيله من الإعدادات'}</strong> (للتدريب الشخصي فقط وليس امتحاناً رسمياً محمياً).
+        </div>
       </div>
 
       <section class="card card-pad stack-sm">
@@ -666,6 +725,7 @@ function renderQuizzesTab(st, admin) {
           <div class="stack-sm" style="padding:12px; border-radius:var(--radius-sm); background:var(--surface-2);">
             ${prev.ok ? `
               <div class="callout callout-ok"><span>صالح: <strong>${escapeHtml(prev.summary.subjectId)}</strong> · ${prev.summary.questionCount} سؤال · ${prev.summary.totalPoints} درجة</span></div>
+              ${prev.normalizedQuiz.gradingMode === 'server_hidden_keys' ? '<div class="callout callout-danger"><span>تنبيه: هذا الملف يعتمد نمط score_only المعطّل حالياً في وضع Firebase على خطة Spark.</span></div>' : ''}
               <div class="row-wrap">
                 <button type="button" class="btn btn-primary btn-sm" data-commit-quiz-import="upsert">${prev.existingMatch ? 'تحديث الموجود كمسودة' : 'حفظ كمسودة'}</button>
                 ${prev.existingMatch ? '<button type="button" class="btn btn-sm" data-commit-quiz-import="create_new">إنشاء جديد</button>' : ''}
@@ -679,7 +739,12 @@ function renderQuizzesTab(st, admin) {
       ${rows.length ? rows.map(q => `
         <article class="card card-pad row-between">
           <div>
-            <div class="row-wrap"><span class="badge mono">${escapeHtml(q.subjectId)}</span><span class="badge ${q.status === 'published' ? 'badge-ok' : 'badge-warn'}">${escapeHtml(PUBLISH_STATUSES[q.status] || q.status)}</span><span class="badge mono">${(q.questions || []).length} سؤال</span></div>
+            <div class="row-wrap">
+              <span class="badge mono">${escapeHtml(q.subjectId)}</span>
+              <span class="badge ${q.status === 'published' ? 'badge-ok' : 'badge-warn'}">${escapeHtml(PUBLISH_STATUSES[q.status] || q.status)}</span>
+              <span class="badge mono">${(q.questions || []).length} سؤال</span>
+              <span class="badge">${q.gradingMode === 'server_hidden_keys' ? 'يتطلب دالة خلفية (Blaze)' : 'تدريب مفتوح الإجابات'}</span>
+            </div>
             <strong style="display:block; margin-top:4px;">${escapeHtml(q.title)}</strong>
           </div>
           <div class="row-wrap">
@@ -735,24 +800,30 @@ function renderTrashTab(st, admin) {
   return `
     <div class="stack">
       <h1 style="margin:0; font-size:1.25rem;">سلة المحذوفات (${st.trash.length})</h1>
-      <div class="field-hint">تُحفظ المحذوفات لمدة ${TRASH_RETENTION_DAYS} يوماً قبل الحذف النهائي.</div>
-      ${st.trash.length ? st.trash.map(item => `
-        <div class="list-row">
-          <div><strong>${escapeHtml(item.title)}</strong><div class="field-hint">${escapeHtml(item.deletedBy)}</div></div>
-          <div class="row-wrap">
-            <button type="button" class="btn btn-sm btn-primary" data-restore-trash="${escapeHtml(item.trashId)}">استعادة</button>
-            ${isOwner ? `<button type="button" class="btn btn-sm btn-danger" data-purge-trash="${escapeHtml(item.trashId)}">حذف نهائي</button>` : ''}
+      <div class="field-hint">تُحفظ المحذوفات لمدة ${TRASH_RETENTION_DAYS} يوماً. الاستعادة تتطلب نفس صلاحية القسم، والحذف النهائي حصري للمالك (محسن).</div>
+      ${st.trash.length ? st.trash.map(item => {
+        const canRestore = hasPermission(admin, permissionForCollection(item.collectionKey));
+        return `
+          <div class="list-row">
+            <div><strong>${escapeHtml(item.title)}</strong><div class="field-hint">${escapeHtml(item.collectionKey)} · ${escapeHtml(item.deletedBy)}</div></div>
+            <div class="row-wrap">
+              ${canRestore ? `<button type="button" class="btn btn-sm btn-primary" data-restore-trash="${escapeHtml(item.trashId)}">استعادة</button>` : '<span class="badge">بلا صلاحية استعادة</span>'}
+              ${isOwner ? `<button type="button" class="btn btn-sm btn-danger" data-purge-trash="${escapeHtml(item.trashId)}">حذف نهائي</button>` : ''}
+            </div>
           </div>
-        </div>
-      `).join('') : '<div class="empty-state"><h3>السلة فارغة</h3></div>'}
+        `;
+      }).join('') : '<div class="empty-state"><h3>السلة فارغة</h3></div>'}
     </div>
   `;
 }
 
 function renderActivityTab(st) {
+  const auditErr = store.cloudStatus?.lastAuditError;
   return `
     <div class="stack">
       <h1 style="margin:0; font-size:1.25rem;">سجل النشاط</h1>
+      ${auditErr ? `<div class="callout callout-danger" role="alert">${icon('alert', 16)}<span>آخر خطأ في حفظ سجل النشاط السحابي: ${escapeHtml(auditErr)}</span></div>` : ''}
+      <div class="field-hint">تُثبّت هوية المنفذ (<code>actorId</code>) والدور وتوقيت الخادم (<code>serverCreatedAt</code>) عبر قواعد Firestore. هذا السجل مخصص للعمليات الصادرة عن البوابة ولا يعادل تدقيقاً خارجياً شاملاً.</div>
       <div class="table-wrap">
         <table class="data-table">
           <thead><tr><th>الوقت</th><th>المنفذ</th><th>العملية</th><th>التفاصيل</th></tr></thead>
@@ -793,16 +864,20 @@ function renderAccountsTab(st) {
   return `
     <div class="stack">
       <h1 style="margin:0; font-size:1.25rem;">الحسابات والصلاحيات</h1>
+      <div class="callout callout-warn">
+        ${icon('alert', 16)}
+        <span>تبديل «تعطيل/تفعيل» هنا يسحب أو يمنح صلاحية الإدارة داخل Firestore (<code>admins/{uid}.active</code>) فوراً ويمنع الكتابة بالقواعد، لكنه <strong>لا يعطّل حساب Firebase Authentication نفسه</strong>. لتعطيل حساب الدخول نفسه يلزم استخدام Firebase Console ← Authentication أو نشر دالة <code>manageAdminRole</code> (خطة Blaze).</span>
+      </div>
       ${st.admins.map(adm => {
         const isOwnerRow = adm.role === ROLES.OWNER;
         return `
           <article class="card card-pad stack-sm">
             <div class="row-between">
               <div>
-                <div class="row-wrap"><strong>${escapeHtml(adm.displayName)}</strong><span class="badge badge-accent">${escapeHtml(ROLE_LABELS_AR[adm.role])}</span><span class="badge ${adm.active ? 'badge-ok' : 'badge-danger'}">${adm.active ? 'مفعّل' : 'معطّل'}</span></div>
+                <div class="row-wrap"><strong>${escapeHtml(adm.displayName)}</strong><span class="badge badge-accent">${escapeHtml(ROLE_LABELS_AR[adm.role])}</span><span class="badge ${adm.active ? 'badge-ok' : 'badge-danger'}">${adm.active ? 'صلاحية مفعّلة' : 'صلاحية مسحوبة'}</span></div>
                 <div class="field-hint mono ltr-inline">${escapeHtml(adm.email)}</div>
               </div>
-              ${isOwnerRow ? '<span class="badge badge-ok">المالك</span>' : `<button type="button" class="btn btn-sm ${adm.active ? 'btn-danger' : 'btn-primary'}" data-toggle-admin-active="${escapeHtml(adm.id)}">${adm.active ? 'تعطيل' : 'تفعيل'}</button>`}
+              ${isOwnerRow ? '<span class="badge badge-ok">المالك</span>' : `<button type="button" class="btn btn-sm ${adm.active ? 'btn-danger' : 'btn-primary'}" data-toggle-admin-active="${escapeHtml(adm.id)}">${adm.active ? 'سحب الصلاحية' : 'إعادة الصلاحية'}</button>`}
             </div>
             ${!isOwnerRow ? `<div class="grid grid-2" style="padding-top:8px; border-top:1px solid var(--border);">${PERMISSION_KEYS.map(pk => `<label class="row-wrap" style="font-size:0.84rem; cursor:pointer;"><input type="checkbox" data-perm-admin="${escapeHtml(adm.id)}" data-perm-key="${escapeHtml(pk)}" ${adm.permissions?.[pk] ? 'checked' : ''} /><span>${escapeHtml(PERMISSION_LABELS_AR[pk])}</span></label>`).join('')}</div>` : ''}
           </article>
@@ -827,6 +902,13 @@ function renderSettingsTab(st) {
           <div class="field"><label class="field-label">السنة الدراسية</label><input name="academicYear" class="input" required value="${escapeHtml(s.academicYear)}" /></div>
           <div class="field"><label class="field-label">الفصل</label><input name="semesterName" class="input" required value="${escapeHtml(s.semesterName)}" /></div>
         </div>
+        <label class="row-wrap card card-pad" style="background:var(--surface-2); cursor:pointer; align-items:flex-start;">
+          <input type="checkbox" name="allowOpenKeyClientQuizzes" ${s.allowOpenKeyClientQuizzes === true ? 'checked' : ''} style="margin-top:4px;" />
+          <div>
+            <strong style="font-size:0.88rem; display:block;">تفعيل الاختبارات التدريبية مفتوحة الإجابات (Spark)</strong>
+            <span class="field-hint">عند التفعيل تُنسخ مفاتيح التصحيح للنمطين after_submit وimmediate إلى practiceQuizOpenKeys القابلة للقراءة من الطلبة (للتدريب الشخصي فقط، وليست امتحاناً محمياً). تبقى معطّلة افتراضياً حتى موافقة المالك.</span>
+          </div>
+        </label>
         <button type="submit" class="btn btn-primary">حفظ الإعدادات</button>
       </form>
     </div>
@@ -835,19 +917,47 @@ function renderSettingsTab(st) {
 
 function renderBackupTab() {
   const prev = adminUi.backupRestorePreview;
+  const mig = adminUi.cloudMigrationPreview;
+  const rollback = adminUi.lastRollbackSnapshot;
   return `
-    <div class="stack">
+    <div class="stack-lg">
       <div class="row-between">
-        <h1 style="margin:0; font-size:1.25rem;">النسخ الاحتياطي والاستعادة</h1>
+        <h1 style="margin:0; font-size:1.25rem;">النسخ الاحتياطي والترحيل السحابي</h1>
+        <button type="button" class="btn btn-sm" id="recoverRollbackBtn">تنزيل آخر نسخة تراجع سحابية</button>
         <button type="button" class="btn btn-primary btn-sm" id="exportBackupBtn">${icon('download', 15)}<span>تصدير نسخة JSON</span></button>
       </div>
+
+      ${rollback ? `
+        <div class="callout callout-ok row-between">
+          <span>تم الاحتفاظ بنسخة تراجع لما قبل آخر استعادة.</span>
+          <button type="button" class="btn btn-sm" id="downloadRollbackBtn">${icon('download', 14)}<span>تنزيل نسخة التراجع</span></button>
+        </div>
+      ` : ''}
+
+      ${store.mode === 'firebase' ? `
+        <section class="card card-pad stack-sm">
+          <div class="row-between">
+            <div>
+              <strong>ترحيل البيانات الأولية لشعبة B إلى Firestore (بإذن المالك فقط)</strong>
+              <div class="field-hint">يرحّل بيانات التأسيس الأولية فقط (لا يرفع localStorage ولا يستبدل المستندات الموجودة).</div>
+            </div>
+            <button type="button" class="btn btn-sm" id="previewCloudMigrationBtn">معاينة الترحيل</button>
+          </div>
+          ${mig ? `
+            <div class="table-wrap"><table class="data-table"><thead><tr><th>المجموعة</th><th>موجود بالسحابة</th><th>سيُنشأ جديداً</th><th>تعارضات تُتخطى</th><th>بلا حقل isDeleted</th></tr></thead><tbody>${mig.collections.map(c => `<tr><td class="mono">${escapeHtml(c.collection)}</td><td class="mono">${c.existingCount}</td><td class="mono">${c.toCreateCount}</td><td class="mono">${c.conflictsSkipped}</td><td class="mono">${c.missingIsDeletedCount || 0}</td></tr>`).join('')}</tbody></table></div>
+            <div class="row-wrap"><button type="button" class="btn btn-primary btn-sm" id="applyCloudMigrationBtn">اعتماد الترحيل الآمن الآن</button><button type="button" class="btn btn-ghost btn-sm" id="cancelCloudMigrationBtn">إلغاء</button></div>
+          ` : ''}
+        </section>
+      ` : ''}
+
       <section class="card card-pad stack-sm">
         <label class="field-label" for="restoreBackupInput">فحص واستعادة نسخة احتياطية</label>
+        <div class="field-hint">ملف JSON يحفظ البيانات وروابط الملفات (Google Drive/HTTPS) فقط، ولا ينسخ الملفات الثنائية الخارجية.</div>
         <input id="restoreBackupInput" type="file" accept=".json,application/json" class="input" />
         ${prev ? (prev.ok ? `
-          <div class="callout callout-ok"><span>النسخة صالحة (${escapeHtml(prev.summary.exportedAt)})</span></div>
-          <div class="table-wrap"><table class="data-table"><thead><tr><th>القسم</th><th>الحالي</th><th>بالنسخة</th></tr></thead><tbody>${prev.diff.map(d => `<tr><td>${escapeHtml(d.label)}</td><td class="mono">${d.current}</td><td class="mono">${d.incoming}</td></tr>`).join('')}</tbody></table></div>
-          <div class="row-wrap"><button type="button" class="btn btn-danger btn-sm" id="confirmApplyRestoreBtn">تأكيد الاستعادة</button><button type="button" class="btn btn-ghost btn-sm" id="cancelRestoreBtn">إلغاء</button></div>
+          <div class="callout callout-ok"><span>النسخة صالحة (${escapeHtml(prev.summary.exportedAt)}) — إجمالي العمليات: ${prev.totalOperations} (${prev.batchCount} دفعة${prev.isMultiBatch ? '، غير ذرّية عبر دفعات متعددة' : ''}).</span></div>
+          <div class="table-wrap"><table class="data-table"><thead><tr><th>القسم</th><th>الحالي</th><th>بالنسخة</th><th>إضافة</th><th>تحديث</th><th>حذف</th></tr></thead><tbody>${prev.diff.map(d => `<tr><td>${escapeHtml(d.label)}</td><td class="mono">${d.current}</td><td class="mono">${d.incoming}</td><td class="mono">${d.toAdd}</td><td class="mono">${d.toUpdate}</td><td class="mono">${d.toDelete}</td></tr>`).join('')}</tbody></table></div>
+          <div class="row-wrap"><button type="button" class="btn btn-danger btn-sm" id="confirmApplyRestoreBtn">تأكيد الاستعادة${store.mode === 'firebase' ? ' السحابية' : ''}</button><button type="button" class="btn btn-ghost btn-sm" id="cancelRestoreBtn">إلغاء</button></div>
         ` : `<div class="callout callout-danger"><span>${escapeHtml((prev.errors || []).join(' | '))}</span></div>`) : ''}
       </section>
     </div>
@@ -857,23 +967,95 @@ function renderBackupTab() {
 // ============================================================================
 // MAIN ADMIN RENDER
 // ============================================================================
+function setMobileDrawerOpen(nextOpen) {
+  adminUi.mobileSidebarOpen = Boolean(nextOpen);
+  document.body.classList.toggle('drawer-open', adminUi.mobileSidebarOpen);
+  const toggleBtn = document.getElementById('mobileSidebarToggle');
+  if (toggleBtn) toggleBtn.setAttribute('aria-expanded', String(adminUi.mobileSidebarOpen));
+  renderAdminApp();
+  if (adminUi.mobileSidebarOpen) {
+    document.getElementById('closeMobileDrawerBtn')?.focus();
+  } else {
+    toggleBtn?.focus();
+  }
+}
+
+function resetAdminUiAfterLogout({ replaceHistory = true } = {}) {
+  closeModal();
+  adminUi.mobileSidebarOpen = false;
+  document.body.classList.remove('drawer-open');
+  adminUi.tab = 'overview';
+  adminUi.quizImportPreview = null;
+  adminUi.quizImportRaw = null;
+  adminUi.seminarImportPreview = null;
+  adminUi.seminarImportRaw = null;
+  adminUi.backupRestorePreview = null;
+  adminUi.backupRestoreRaw = null;
+  adminUi.cloudMigrationPreview = null;
+  adminUi.lastRollbackSnapshot = null;
+  adminUi.mathModalAttachments = [];
+
+  if (replaceHistory) {
+    try {
+      const targetUrl = location.search ? `admin.html${location.search}#login` : 'admin.html#login';
+      history.replaceState(null, '', targetUrl);
+    } catch { /* ignore */ }
+  }
+}
+
+async function performLogout() {
+  const headerBtn = document.getElementById('adminLogoutBtn');
+  const drawerBtn = document.getElementById('drawerLogoutBtn');
+  if (headerBtn) { headerBtn.disabled = true; headerBtn.innerHTML = `${icon('logout', 15)}<span>جارٍ الخروج…</span>`; }
+  if (drawerBtn) { drawerBtn.disabled = true; drawerBtn.innerHTML = `${icon('logout', 16)}<span>جارٍ تسجيل الخروج…</span>`; }
+
+  try {
+    await store.logout();
+    resetAdminUiAfterLogout({ replaceHistory: true });
+    renderAdminApp();
+    showToast('تم تسجيل الخروج بنجاح.');
+  } catch (err) {
+    if (headerBtn) { headerBtn.disabled = false; headerBtn.innerHTML = `${icon('logout', 15)}<span>خروج</span>`; }
+    if (drawerBtn) { drawerBtn.disabled = false; drawerBtn.innerHTML = `${icon('logout', 16)}<span>تسجيل الخروج</span>`; }
+    showToast(err.message || 'تعذر تسجيل الخروج. تحقق من اتصالك وأعد المحاولة.', 'error');
+  }
+}
+
 function renderAdminApp() {
   const root = document.getElementById('adminRoot');
   const logoutBtn = document.getElementById('adminLogoutBtn');
   const menuBtn = document.getElementById('mobileSidebarToggle');
+  const backBtn = document.getElementById('backToPortalBtn');
+  const themeBtn = document.getElementById('themeToggleBtn');
   const footerCredit = document.getElementById('adminFooterCredit');
   if (footerCredit) footerCredit.textContent = store.state.portalSettings.footerText || 'بإدارة محسن';
 
-  const admin = store.currentAdmin;
+  const admin = store.authChecked ? store.currentAdmin : null;
   if (!admin) {
+    document.body.classList.remove('drawer-open');
+    adminUi.mobileSidebarOpen = false;
     if (logoutBtn) logoutBtn.hidden = true;
     if (menuBtn) menuBtn.hidden = true;
+    // On logged-out header, show Portal & Theme buttons normally on mobile too
+    if (backBtn) backBtn.classList.remove('desktop-only-action');
+    if (themeBtn) themeBtn.classList.remove('desktop-only-action');
     root.innerHTML = renderLoginScreen();
     return;
   }
 
-  if (logoutBtn) logoutBtn.hidden = false;
-  if (menuBtn) menuBtn.hidden = false;
+  // Logged-in mobile header stays ultra-clean (320px-safe): Menu + Logo/Title + Logout in Row 1;
+  // Secondary actions (Portal link & Theme toggle) move into the mobile drawer footer while staying in top bar on desktop!
+  if (logoutBtn) {
+    logoutBtn.hidden = false;
+    logoutBtn.disabled = Boolean(store.isLoggingOut);
+    logoutBtn.innerHTML = `${icon('logout', 15)}<span>${store.isLoggingOut ? 'جارٍ…' : 'خروج'}</span>`;
+  }
+  if (menuBtn) {
+    menuBtn.hidden = false;
+    menuBtn.setAttribute('aria-expanded', String(adminUi.mobileSidebarOpen));
+  }
+  if (backBtn) backBtn.classList.add('desktop-only-action');
+  if (themeBtn) themeBtn.classList.add('desktop-only-action');
 
   const isOwner = admin.role === ROLES.OWNER;
   const st = store.state;
@@ -916,14 +1098,28 @@ function renderAdminApp() {
   }
 
   root.innerHTML = `
-    <div id="adminDrawerBackdrop" class="admin-drawer-backdrop ${adminUi.mobileSidebarOpen ? 'open' : ''}"></div>
+    <div id="adminDrawerBackdrop" class="admin-drawer-backdrop ${adminUi.mobileSidebarOpen ? 'open' : ''}" aria-hidden="true"></div>
     <div class="admin-shell">
-      <aside class="admin-sidebar ${adminUi.mobileSidebarOpen ? 'open-mobile' : ''}" aria-label="أقسام الإدارة">
+      <aside id="adminSidebarDrawer" class="admin-sidebar ${adminUi.mobileSidebarOpen ? 'open-mobile' : ''}" aria-label="أقسام الإدارة" ${adminUi.mobileSidebarOpen ? 'role="dialog" aria-modal="true"' : ''}>
         <div class="drawer-mobile-head">
-          <strong style="font-size:0.95rem;">أقسام الإدارة</strong>
+          <div>
+            <strong style="font-size:0.95rem; display:block;">أقسام الإدارة</strong>
+            <span class="field-hint">${escapeHtml(admin.displayName)} · ${escapeHtml(ROLE_LABELS_AR[admin.role])}</span>
+          </div>
           <button type="button" id="closeMobileDrawerBtn" class="btn btn-icon btn-sm" aria-label="إغلاق القائمة">${icon('x', 17)}</button>
         </div>
-        ${sidebarHtml}
+        <div class="drawer-scroll-body">
+          ${sidebarHtml}
+        </div>
+        <div class="drawer-mobile-foot">
+          <div class="row-between" style="gap:8px;">
+            <a href="index.html" class="btn btn-sm" style="flex:1;">${icon('chevronRight', 15)}<span>بوابة الطلبة</span></a>
+            <button type="button" id="drawerThemeBtn" class="btn btn-sm" aria-label="تبديل المظهر">${icon(document.documentElement.classList.contains('dark') ? 'sun' : 'moon', 15)}<span>المظهر</span></button>
+          </div>
+          <button type="button" id="drawerLogoutBtn" class="btn btn-sm btn-danger" style="width:100%;" ${store.isLoggingOut ? 'disabled' : ''}>
+            ${icon('logout', 16)}<span>${store.isLoggingOut ? 'جارٍ تسجيل الخروج…' : 'تسجيل الخروج'}</span>
+          </button>
+        </div>
       </aside>
       <main id="adminMain" class="admin-content" tabindex="-1">${tabContent}</main>
     </div>
@@ -972,9 +1168,35 @@ function openMaterialModal(id = null) {
   });
 }
 
+function renderMathAttachmentsList() {
+  const container = document.getElementById('mathAttachmentsList');
+  if (!container) return;
+  const list = adminUi.mathModalAttachments || [];
+  if (!list.length) {
+    container.innerHTML = '<div class="field-hint">لا توجد مرفقات حالياً.</div>';
+    return;
+  }
+  container.innerHTML = list.map((att, idx) => {
+    const isLegacyData = String(att.url || '').startsWith('data:');
+    return `
+      <div class="list-row" style="padding:8px 10px; background:var(--surface-2);">
+        <div style="min-width:0;">
+          <strong style="font-size:0.84rem;" class="wrap-anywhere">${escapeHtml(att.title || 'مرفق')}</strong>
+          <div class="row-wrap" style="margin-top:2px;">
+            <span class="badge">${isLegacyData ? 'صورة مضمّنة قديمة' : (att.type === 'image' ? 'رابط صورة' : 'رابط Drive / HTTPS')}</span>
+            ${isLegacyData ? '<span class="badge badge-warn">يُفضّل استبدالها برابط Drive</span>' : ''}
+          </div>
+        </div>
+        <button type="button" class="btn btn-sm btn-danger" data-remove-math-att="${idx}">إزالة</button>
+      </div>
+    `;
+  }).join('');
+}
+
 function openMathModal(id = null) {
   const hw = id ? store.state.mathHomeworks.find(x => x.id === id) : null;
-  const n = store.state.mathHomeworks.filter(h => !h.deletedAt).length + 1;
+  adminUi.mathModalAttachments = Array.isArray(hw?.attachments) ? hw.attachments.map(a => ({ ...a })) : [];
+  const n = store.state.mathHomeworks.filter(h => !isSoftDeleted(h)).length + 1;
   openModal({
     wide: true,
     title: hw ? `تعديل واجب #${hw.number}` : 'إضافة واجب رياضيات',
@@ -992,10 +1214,20 @@ function openMathModal(id = null) {
         <div class="field"><label class="field-label">حالة الحل</label><select name="solutionStatus" class="select"><option value="complete" ${hw?.solutionStatus === 'complete' ? 'selected' : ''}>محلول</option><option value="incomplete" ${hw?.solutionStatus !== 'complete' ? 'selected' : ''}>ناقص</option></select></div>
         <div class="field"><label class="field-label">النشر</label><select name="status" class="select"><option value="published" ${hw?.status === 'published' ? 'selected' : ''}>منشور</option><option value="draft" ${!hw || hw.status === 'draft' ? 'selected' : ''}>مسودة</option></select></div>
       </div>
-      <div class="field"><label class="field-label">صورة سبورة (اختياري)</label><input id="mathImageUpload" type="file" accept="image/png,image/jpeg,image/webp" class="input" /></div>
+      <div class="stack-sm" style="padding:12px; border:1px solid var(--border); border-radius:var(--radius-sm);">
+        <strong style="font-size:0.86rem;">المرفقات الحالية (تُحفظ تلقائياً عند تعديل النص ما لم تُزلها)</strong>
+        <div id="mathAttachmentsList" class="stack-sm"></div>
+        <div class="grid grid-3" style="padding-top:8px; border-top:1px solid var(--border);">
+          <div class="field"><label class="field-label">عنوان المرفق الجديد</label><input id="mathNewAttTitle" class="input" placeholder="مثال: صورة السبورة" /></div>
+          <div class="field"><label class="field-label">رابط Drive / HTTPS</label><input id="mathNewAttUrl" type="url" dir="ltr" class="input" placeholder="https://drive.google.com/..." /></div>
+          <div class="field"><label class="field-label">النوع</label><select id="mathNewAttType" class="select"><option value="drive">رابط Drive</option><option value="image">رابط صورة</option><option value="link">رابط مرجعي</option></select></div>
+        </div>
+        <div><button type="button" id="addMathAttBtn" class="btn btn-sm">${icon('plus', 14)}<span>إضافة المرفق للقائمة</span></button></div>
+      </div>
       <button type="submit" class="btn btn-primary">حفظ</button>
     </form>`
   });
+  renderMathAttachmentsList();
 }
 
 function openAnnouncementModal(id = null) {
@@ -1090,12 +1322,41 @@ function openManualQuizModal() {
 // ============================================================================
 document.addEventListener('click', async (e) => {
   if (e.target.closest('#mobileSidebarToggle')) {
-    adminUi.mobileSidebarOpen = !adminUi.mobileSidebarOpen;
-    renderAdminApp();
+    setMobileDrawerOpen(!adminUi.mobileSidebarOpen);
     return;
   }
   if (e.target.closest('#closeMobileDrawerBtn') || e.target.id === 'adminDrawerBackdrop') {
-    adminUi.mobileSidebarOpen = false;
+    setMobileDrawerOpen(false);
+    return;
+  }
+  if (e.target.closest('#drawerThemeBtn')) {
+    applyTheme(document.documentElement.classList.contains('dark') ? 'light' : 'dark');
+    renderAdminApp();
+    return;
+  }
+  if (e.target.closest('#adminLogoutBtn') || e.target.closest('#drawerLogoutBtn')) {
+    await performLogout();
+    return;
+  }
+  if (e.target.closest('#previewCloudMigrationBtn')) {
+    try {
+      adminUi.cloudMigrationPreview = await store.previewCloudMigration();
+      renderAdminApp();
+    } catch (err) { showToast(err.message, 'error'); }
+    return;
+  }
+  if (e.target.closest('#applyCloudMigrationBtn')) {
+    if (confirm('تأكيد تنفيذ الترحيل الأولي الآمن إلى Firestore؟ (لن تُستبدل البيانات الموجودة).')) {
+      try {
+        const res = await store.applyCloudMigration();
+        adminUi.cloudMigrationPreview = null;
+        showToast(`تم ترحيل ${res.written} مستند إلى Firestore بنجاح.`);
+      } catch (err) { showToast(err.message, 'error'); }
+    }
+    return;
+  }
+  if (e.target.closest('#cancelCloudMigrationBtn')) {
+    adminUi.cloudMigrationPreview = null;
     renderAdminApp();
     return;
   }
@@ -1111,10 +1372,15 @@ document.addEventListener('click', async (e) => {
     catch (err) { showToast(err.message, 'error'); }
     return;
   }
-  if (e.target.closest('#adminLogoutBtn')) { await store.logout(); return; }
 
   const tabBtn = e.target.closest('[data-admin-tab]');
-  if (tabBtn) { adminUi.tab = tabBtn.dataset.adminTab; adminUi.mobileSidebarOpen = false; renderAdminApp(); return; }
+  if (tabBtn) {
+    adminUi.tab = tabBtn.dataset.adminTab;
+    adminUi.mobileSidebarOpen = false;
+    document.body.classList.remove('drawer-open');
+    renderAdminApp();
+    return;
+  }
 
   // Fixed Seminar Group Quick Picker events
   const pickSemCourse = e.target.closest('[data-pick-sem-course]');
@@ -1298,9 +1564,56 @@ document.addEventListener('click', async (e) => {
     catch (err) { showToast(err.message, 'error'); }
     return;
   }
+  if (e.target.closest('#addMathAttBtn')) {
+    const titleEl = document.getElementById('mathNewAttTitle');
+    const urlEl = document.getElementById('mathNewAttUrl');
+    const typeEl = document.getElementById('mathNewAttType');
+    const cleanUrl = sanitizeUrl(urlEl?.value || '');
+    if (!cleanUrl) { showToast('يرجى إدخال رابط https:// أو http:// صالح.', 'error'); return; }
+    adminUi.mathModalAttachments.push({
+      id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      title: (titleEl?.value || '').trim() || 'مرفق الواجب',
+      url: cleanUrl,
+      type: typeEl?.value || (cleanUrl.includes('drive.google.com') ? 'drive' : 'link')
+    });
+    if (titleEl) titleEl.value = '';
+    if (urlEl) urlEl.value = '';
+    renderMathAttachmentsList();
+    return;
+  }
+  const rmMathAtt = e.target.closest('[data-remove-math-att]');
+  if (rmMathAtt) {
+    const idx = Number(rmMathAtt.dataset.removeMathAtt);
+    if (Number.isInteger(idx) && idx >= 0) {
+      adminUi.mathModalAttachments.splice(idx, 1);
+      renderMathAttachmentsList();
+    }
+    return;
+  }
+  if (e.target.closest('#recoverRollbackBtn')) {
+    try { const snapshot = await store.loadLatestRollback();
+      if (!snapshot) throw new Error('لا توجد نسخة تراجع سحابية مكتملة.');
+      adminUi.lastRollbackSnapshot = snapshot;
+      downloadJsonFile(snapshot, 'section-b-recovered-rollback-' + Date.now() + '.json');
+      showToast('تم تنزيل نسخة التراجع؛ يمكن معاينتها واستعادتها من نفس الشاشة.');
+    } catch (err) { showToast(err.message, 'error'); }
+    return;
+  }
+  if (e.target.closest('#downloadRollbackBtn') && adminUi.lastRollbackSnapshot) {
+    downloadJsonFile(adminUi.lastRollbackSnapshot, `section-b-rollback-${Date.now()}.json`);
+    return;
+  }
   if (e.target.closest('#confirmApplyRestoreBtn') && adminUi.backupRestoreRaw && confirm('تأكيد الاستعادة؟')) {
-    try { await store.applyRestore(adminUi.backupRestoreRaw); adminUi.backupRestorePreview = null; adminUi.backupRestoreRaw = null; showToast('تمت الاستعادة.'); }
-    catch (err) { showToast(err.message, 'error'); }
+    try {
+      const res = await store.applyRestore(adminUi.backupRestoreRaw, { onRollbackReady: async snapshot => {
+        adminUi.lastRollbackSnapshot = snapshot;
+        downloadJsonFile(snapshot, 'section-b-pre-restore-' + Date.now() + '.json');
+      } });
+      adminUi.lastRollbackSnapshot = res.rollbackSnapshot || null;
+      adminUi.backupRestorePreview = null;
+      adminUi.backupRestoreRaw = null;
+      showToast(res.batchesCommitted ? `تمت الاستعادة السحابية (${res.totalOps} عملية / ${res.batchesCommitted} دفعة).` : 'تمت الاستعادة بنجاح.');
+    } catch (err) { if (err.rollbackSnapshot) adminUi.lastRollbackSnapshot = err.rollbackSnapshot; renderAdminApp(); showToast(err.message + (err.completedBatches ? ' — طُبّقت دفعات جزئياً؛ نزّل نسخة التراجع وأعد معاينتها قبل المحاولة.' : ''), 'error'); }
     return;
   }
   if (e.target.closest('#cancelRestoreBtn')) { adminUi.backupRestorePreview = null; adminUi.backupRestoreRaw = null; renderAdminApp(); }
@@ -1353,7 +1666,7 @@ async function handleInlineSeminarSave(form) {
   const status = (scheduledDateISO && v.status === 'unscheduled') ? 'scheduled' : (v.status || 'unscheduled');
   const attachments = v.attUrl ? [{ title: 'ملف العرض / التقرير', url: v.attUrl }] : [];
   try {
-    await store.saveSeminarGroup({
+    const saved = await store.saveSeminarGroup({
       id: v.id || '',
       subjectId: v.subjectId || adminUi.selectedSemCourse,
       groupNumber: Number(v.groupNumber) || adminUi.selectedGroupNumber,
@@ -1364,9 +1677,12 @@ async function handleInlineSeminarSave(form) {
       members,
       scheduledDateISO,
       status,
+      publishStatus: v.publishStatus || 'draft',
       attachments
     });
-    showToast(`تم حفظ كروب #${v.groupNumber || adminUi.selectedGroupNumber} بنجاح.`);
+    showToast(saved.publishStatus === 'draft'
+      ? `تم حفظ كروب #${saved.groupNumber} كمسودة بانتظار اعتماد النشر.`
+      : `تم حفظ كروب #${saved.groupNumber} بنجاح.`);
   } catch (err) {
     showToast(err.message || 'تعذر حفظ الكروب.', 'error');
   }
@@ -1374,56 +1690,106 @@ async function handleInlineSeminarSave(form) {
 
 document.addEventListener('submit', async (e) => {
   const form = e.target;
+  const formId = form?.getAttribute?.('id') || '';
   e.preventDefault();
-  if (form.id === 'inlineSeminarForm') {
+  if (formId === 'inlineSeminarForm') {
     await handleInlineSeminarSave(form);
     return;
   }
   const fd = new FormData(form);
   const v = Object.fromEntries(fd.entries());
   try {
-    if (form.id === 'firebaseLoginForm') { await store.login({ email: v.email, password: v.password }); showToast('تم تسجيل الدخول.'); }
-    else if (form.id === 'postponeSeminarForm') {
+    if (formId === 'firebaseLoginForm') { await store.login({ email: v.email, password: v.password }); showToast('تم تسجيل الدخول.'); }
+    else if (formId === 'postponeSeminarForm') {
       const g = store.state.seminars.find(x => x.id === v.id);
       await store.saveSeminarGroup({ ...g, status: 'postponed', scheduledDateISO: v.newDatetime ? baghdadLocalInputToISO(v.newDatetime) : null, postponementReason: v.reason });
       closeModal(); showToast('تم التأجيل.');
     }
-    else if (form.id === 'courseForm') { await store.saveCourse(v); closeModal(); showToast('تم الحفظ.'); }
-    else if (form.id === 'materialForm') { await store.saveMaterial(v); closeModal(); showToast('تم الحفظ.'); }
-    else if (form.id === 'mathHwForm') {
-      const attachments = [];
-      const imgFile = document.getElementById('mathImageUpload')?.files?.[0];
-      if (imgFile) {
-        const check = validateUploadFile(imgFile, { maxBytes: 2 * 1024 * 1024, allowedMimes: ['image/png', 'image/jpeg', 'image/webp'] });
-        if (!check.ok) throw new Error(check.error);
-        const dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(imgFile); });
-        attachments.push({ title: imgFile.name, url: dataUrl, type: 'image' });
+    else if (formId === 'courseForm') { await store.saveCourse(v); closeModal(); showToast('تم الحفظ.'); }
+    else if (formId === 'materialForm') { await store.saveMaterial(v); closeModal(); showToast('تم الحفظ.'); }
+    else if (formId === 'mathHwForm') {
+      const nextAtts = [...(adminUi.mathModalAttachments || [])];
+      const pendingUrl = document.getElementById('mathNewAttUrl')?.value?.trim() || '';
+      if (pendingUrl) {
+        const cleanPending = sanitizeUrl(pendingUrl);
+        if (!cleanPending) throw new Error('رابط المرفق الجديد غير صالح.');
+        nextAtts.push({
+          id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          title: (document.getElementById('mathNewAttTitle')?.value || '').trim() || 'مرفق الواجب',
+          url: cleanPending,
+          type: document.getElementById('mathNewAttType')?.value || (cleanPending.includes('drive.google.com') ? 'drive' : 'link')
+        });
       }
-      await store.saveMathHomework({ ...v, attachments }); closeModal(); showToast('تم الحفظ.');
+      await store.saveMathHomework({ ...v, attachments: nextAtts });
+      adminUi.mathModalAttachments = [];
+      closeModal();
+      showToast('تم حفظ الواجب مع الحفاظ على المرفقات المعتمدة.');
     }
-    else if (form.id === 'announcementForm') { await store.saveAnnouncement({ ...v, pinned: fd.get('pinned') === 'on' }); closeModal(); showToast('تم الحفظ.'); }
-    else if (form.id === 'examForm') { await store.saveExamAnnouncement({ ...v, dateISO: v.datetime ? baghdadLocalInputToISO(v.datetime) : null }); closeModal(); showToast('تم الحفظ.'); }
-    else if (form.id === 'postponeExamForm') {
+    else if (formId === 'announcementForm') { await store.saveAnnouncement({ ...v, pinned: fd.get('pinned') === 'on' }); closeModal(); showToast('تم الحفظ.'); }
+    else if (formId === 'examForm') { await store.saveExamAnnouncement({ ...v, dateISO: v.datetime ? baghdadLocalInputToISO(v.datetime) : null }); closeModal(); showToast('تم الحفظ.'); }
+    else if (formId === 'postponeExamForm') {
       const ex = store.state.examAnnouncements.find(x => x.id === v.id);
       await store.saveExamAnnouncement({ ...ex, status: 'postponed', dateISO: v.newDatetime ? baghdadLocalInputToISO(v.newDatetime) : null, postponementReason: v.reason });
       closeModal(); showToast('تم التأجيل.');
     }
-    else if (form.id === 'manualQuizForm') {
+    else if (formId === 'manualQuizForm') {
       await store.savePracticeQuiz({
         schemaVersion: 'quiz.v1', id: v.id, subjectId: v.subjectId, title: v.title, answerVisibility: 'after_submit',
         questions: [{ id: 'q1', type: 'single_choice', prompt: v.q1Prompt, options: [{ id: 'a', text: v.q1OptA }, { id: 'b', text: v.q1OptB }], correctOptionId: v.q1Correct, points: Number(v.q1Points) || 2 }]
       });
       closeModal(); showToast('تم إنشاء الاختبار كمسودة.');
     }
-    else if (form.id === 'scheduleSlotForm') { await store.saveScheduleSlot(v); closeModal(); showToast('تم تعديل الجدول.'); }
-    else if (form.id === 'manualTaskForm') { await store.saveManualTask(v); closeModal(); showToast('تمت الإضافة.'); }
-    else if (form.id === 'newSemesterForm') { await store.startNewSemester({ ...v, copySchedule: fd.get('copySchedule') === 'on' }); closeModal(); showToast('تم تفعيل الفصل الجديد.'); }
-    else if (form.id === 'portalSettingsForm') { await store.updatePortalSettings(v); showToast('تم حفظ الإعدادات.'); }
+    else if (formId === 'scheduleSlotForm') { await store.saveScheduleSlot(v); closeModal(); showToast('تم تعديل الجدول.'); }
+    else if (formId === 'manualTaskForm') { await store.saveManualTask(v); closeModal(); showToast('تمت الإضافة.'); }
+    else if (formId === 'newSemesterForm') { await store.startNewSemester({ ...v, copySchedule: fd.get('copySchedule') === 'on' }); closeModal(); showToast('تم تفعيل الفصل الجديد.'); }
+    else if (formId === 'portalSettingsForm') { await store.updatePortalSettings({ ...v, allowOpenKeyClientQuizzes: fd.get('allowOpenKeyClientQuizzes') === 'on' }); showToast('تم حفظ الإعدادات.'); }
   } catch (err) { showToast(err.message || 'تعذر الحفظ.', 'error'); }
 });
 
+// Keyboard Escape + Focus Trap inside Mobile Drawer
+document.addEventListener('keydown', (e) => {
+  if (!adminUi.mobileSidebarOpen) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    setMobileDrawerOpen(false);
+    return;
+  }
+  if (e.key === 'Tab') {
+    const drawer = document.getElementById('adminSidebarDrawer');
+    if (!drawer) return;
+    const focusables = [...drawer.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+});
+
+// Defeat bfcache restoration after logout / back navigation
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted || !store.currentAdmin) {
+    store.recheckSession().then(() => renderAdminApp());
+  }
+});
+
 initChrome();
-store.subscribe(() => renderAdminApp());
-store.init().then(() => renderAdminApp()).catch(err => {
+store.subscribe(() => {
+  const isNowLoggedIn = Boolean(store.authChecked && store.currentAdmin);
+  if (wasLoggedIn && !isNowLoggedIn) {
+    resetAdminUiAfterLogout({ replaceHistory: true });
+  }
+  wasLoggedIn = isNowLoggedIn;
+  renderAdminApp();
+});
+store.init({ isAdminSurface: true }).then(() => {
+  wasLoggedIn = Boolean(store.authChecked && store.currentAdmin);
+  renderAdminApp();
+}).catch(err => {
   document.getElementById('adminRoot').innerHTML = `<div class="container" style="padding-block:32px;"><div class="callout callout-danger">${escapeHtml(err.message)}</div></div>`;
 });

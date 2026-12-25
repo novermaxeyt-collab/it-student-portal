@@ -5,13 +5,15 @@
  * NEVER claims a link check succeeded unless a real check actually ran.
  */
 
+import { isSoftDeleted } from '../core/rbac.js';
+
 export function computeAutoGapTasks(state) {
   const activeSemesterId = state.portalSettings?.activeSemesterId;
   const autoTasks = [];
 
   // 1. Math homeworks without solutions or marked incomplete
   for (const hw of (state.mathHomeworks || [])) {
-    if (hw.deletedAt || hw.semesterId !== activeSemesterId || hw.status === 'archived') continue;
+    if (isSoftDeleted(hw) || hw.semesterId !== activeSemesterId || hw.status === 'archived') continue;
     const hasSteps = Array.isArray(hw.solutionSteps) && hw.solutionSteps.some(s => String(s).trim().length > 0);
     if (hw.solutionStatus !== 'complete' || !hasSteps) {
       autoTasks.push({
@@ -32,7 +34,7 @@ export function computeAutoGapTasks(state) {
 
   // 2. Seminar groups missing schedule or missing topic
   for (const grp of (state.seminars || [])) {
-    if (grp.deletedAt || grp.semesterId !== activeSemesterId || grp.status === 'cancelled' || grp.status === 'presented') continue;
+    if (isSoftDeleted(grp) || grp.semesterId !== activeSemesterId || grp.status === 'cancelled' || grp.status === 'presented') continue;
     if (!grp.topic || !grp.topic.trim()) {
       autoTasks.push({
         id: `auto-sem-topic-${grp.id}`,
@@ -67,7 +69,7 @@ export function computeAutoGapTasks(state) {
 
   // 3. Exam/Quiz announcements missing required topics or missing replacement date after postponement
   for (const ex of (state.examAnnouncements || [])) {
-    if (ex.deletedAt || ex.semesterId !== activeSemesterId || ex.status === 'cancelled' || ex.status === 'completed') continue;
+    if (isSoftDeleted(ex) || ex.semesterId !== activeSemesterId || ex.status === 'cancelled' || ex.status === 'completed') continue;
     if (!ex.topics || !ex.topics.trim()) {
       autoTasks.push({
         id: `auto-exam-topic-${ex.id}`,
@@ -102,7 +104,7 @@ export function computeAutoGapTasks(state) {
 
   // 4. Materials missing URL/attachment OR Drive links marked as blocked/unverified
   for (const mat of (state.materials || [])) {
-    if (mat.deletedAt || mat.semesterId !== activeSemesterId || mat.status === 'archived') continue;
+    if (isSoftDeleted(mat) || mat.semesterId !== activeSemesterId || mat.status === 'archived') continue;
     if (!mat.url || !mat.url.trim()) {
       autoTasks.push({
         id: `auto-mat-url-${mat.id}`,
@@ -136,7 +138,7 @@ export function computeAutoGapTasks(state) {
 
   // 5. Draft practice quizzes awaiting review & publish
   for (const qz of (state.practiceQuizzes || [])) {
-    if (qz.deletedAt || qz.semesterId !== activeSemesterId) continue;
+    if (isSoftDeleted(qz) || qz.semesterId !== activeSemesterId) continue;
     if (qz.status === 'draft') {
       autoTasks.push({
         id: `auto-quiz-draft-${qz.id}`,
@@ -158,7 +160,7 @@ export function computeAutoGapTasks(state) {
 }
 
 export function getAllAdminTasks(state) {
-  const manual = (state.tasks || []).filter(t => !t.deletedAt);
+  const manual = (state.tasks || []).filter(t => !isSoftDeleted(t));
   const auto = computeAutoGapTasks(state);
   return { manual, auto, all: [...auto, ...manual] };
 }

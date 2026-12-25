@@ -17,6 +17,11 @@
   1. تهجئة اسم أستاذة مبادئ الإدارة (`MP101`): الموقع يعرض «م.م. أزهار»، مجلد Drive يحمل اسم «أستاذة إزهار»، وملف الجدول يحمل «م.م. ازهار». تم الإبقاء على «م.م. أزهار» مع حفظ مرجع المصدر وتوثيق المهمة في «مهام الإدارة».
   2. مجلد «توزيع السمنرات» داخل مجلد د. قحطان يحتوي حالياً ملفاً لشعبة A فقط، لذا لم يُستورد ضمن سمنرات شعبة B.
 
-## 4. خطوات التراجع (Rollback) عند الحاجة
+## 4. توحيد حقل الحذف القابل للاستعلام (`isDeleted: false`)
+- بعد مراجعة الكود تبيّن أن اشتراط `!('deletedAt' in resource.data)` في قواعد Firestore مع استعلامات تقيد `status`/`publishStatus` فقط يؤدي لرفض استعلامات الزوار (`permission-denied`).
+- الحل المعتمد: إضافة حقل صريح ثابت `isDeleted: false` لكل سجل محتوى حي (`materials`, `mathHomeworks`, `announcements`, `examAnnouncements`, `practiceQuizzes`, `seminars`, `schedule`, `tasks`)، و`isDeleted: true` + `deletedAt` عند الحذف المؤقت، وإزالة `deletedAt` فعلياً عبر `deleteField()` عند الاستعادة مع `isDeleted: false`.
+- أي مستندات سابقة في Firestore تفتقد `isDeleted` تُكتشف في «معاينة الترحيل» ويجب استكمال الحقل لها قبل الاعتماد الإنتاجي.
+
+## 5. خطوات التراجع (Rollback) عند الحاجة
 1. في حال الرغبة بالعودة الفورية للنسخة السابقة، تُستعاد الملفات مباشرة من `backups/pre-migration-original/`.
-2. قبل ترحيل بيانات الإنتاج على Firebase، يُشترط تصدير نسخة احتياطية (`portal-backup.v1`) وتفويض صريح من محسن (المالك) قبل تنفيذ `firebase deploy`.
+2. قبل ترحيل بيانات الإنتاج على Firebase، يُشترط تصدير نسخة احتياطية (`portal-backup.v1`) وتفويض صريح من محسن (المالك) قبل تنفيذ `firebase deploy --only firestore:rules,firestore:indexes --project it-student-portal-bcfc5`.

@@ -4,6 +4,12 @@ export const SCHEMA_VERSIONS = {
   SEMINARS_IMPORT: 'seminars.v1'
 };
 
+export const PORTAL_BUILD_META = {
+  version: '2026.12.24-b3',
+  revision: 'section-b-remediated-home-schedule',
+  targetBranch: 'main'
+};
+
 export const PORTAL_SECTION = 'B';
 export const BAGHDAD_TZ = 'Asia/Baghdad';
 export const TRASH_RETENTION_DAYS = 30;

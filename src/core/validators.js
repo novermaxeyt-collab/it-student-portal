@@ -9,6 +9,7 @@ import {
   SEMINAR_STATUSES,
   TOPIC_SOURCES
 } from './constants.js';
+import { isSoftDeleted } from './rbac.js';
 import {
   cleanDisplayName,
   containsDangerousMarkup,
@@ -180,7 +181,7 @@ export function validateQuizImport(rawInput, { existingQuizzes = [], byteLength 
             { id: 'false', text: 'خطأ' }
           ];
         }
-        if (!Array.isArray(rawOptions) || rawOptions.length < 2) {
+        if (!Array.isArray(rawOptions) || rawOptions.length < 2 || rawOptions.length > 10) {
           errors.push({ path: `${qPath}.options`, message: `السؤال رقم ${idx + 1} يحتاج إلى خيارين على الأقل.` });
         } else {
           if (type === 'true_false' && rawOptions.length !== 2) {
@@ -236,7 +237,7 @@ export function validateQuizImport(rawInput, { existingQuizzes = [], byteLength 
     });
   }
 
-  const existingMatch = existingQuizzes.find(q => q.id === quizId && !q.deletedAt) || null;
+  const existingMatch = existingQuizzes.find(q => q.id === quizId && !isSoftDeleted(q)) || null;
   if (existingMatch) {
     warnings.push({
       path: 'id',
@@ -259,7 +260,9 @@ export function validateQuizImport(rawInput, { existingQuizzes = [], byteLength 
     sourceAttribution: cleanDisplayName(data.sourceAttribution || ''),
     answerVisibility: answerMode,
     hideAnswersBeforeSubmit: answerMode === 'score_only' || Boolean(data.hideAnswersBeforeSubmit),
+    gradingMode: (answerMode === 'score_only' || Boolean(data.hideAnswersBeforeSubmit)) ? 'server_hidden_keys' : 'client_open_key',
     status: 'draft', // Always imported as draft for review before 1-click publish
+    isDeleted: false,
     questions: normalizedQuestions,
     totalPoints: Number(totalPoints.toFixed(2))
   };
@@ -280,6 +283,53 @@ export function validateQuizImport(rawInput, { existingQuizzes = [], byteLength 
       selfReviewCount: normalizedQuestions.filter(q => q.type === 'short_text').length
     }
   };
+}
+
+/**
+ * Split a validated quiz payload into:
+ *  - publicQuiz: safe for Firestore `practiceQuizzes/{id}` (ZERO answer keys inside questions!)
+ *  - quizKeyDoc: private for Firestore `quizKeys/{id}` (and `practiceQuizOpenKeys/{id}` only when opted in)
+ */
+export function splitQuizPublicAndKeys(normalizedQuiz) {
+  const isHidden = normalizedQuiz.answerVisibility === 'score_only' || Boolean(normalizedQuiz.hideAnswersBeforeSubmit);
+  const gradingMode = isHidden ? 'server_hidden_keys' : 'client_open_key';
+  const answersByQuestionId = {};
+  const publicQuestions = (normalizedQuiz.questions || []).map(q => {
+    answersByQuestionId[q.id] = {
+      correctOptionId: q.correctOptionId ?? null,
+      modelAnswer: q.modelAnswer ?? '',
+      explanation: q.explanation ?? ''
+    };
+    return {
+      id: q.id,
+      prompt: q.prompt,
+      type: q.type,
+      options: Array.isArray(q.options) ? q.options.map(o => ({ id: o.id, text: o.text })) : [],
+      points: Number(q.points) || 1,
+      reference: q.reference || ''
+    };
+  });
+
+  const { answersByQuestionId: _a, answerKeys: _b, ...baseQuiz } = normalizedQuiz;
+  const publicQuiz = {
+    ...baseQuiz,
+    gradingMode,
+    keysSeparated: true,
+    isDeleted: Boolean(normalizedQuiz.isDeleted),
+    questions: publicQuestions
+  };
+
+  const quizKeyDoc = {
+    quizId: normalizedQuiz.id,
+    subjectId: normalizedQuiz.subjectId,
+    semesterId: normalizedQuiz.semesterId,
+    answerVisibility: normalizedQuiz.answerVisibility,
+    gradingMode,
+    isDeleted: Boolean(normalizedQuiz.isDeleted),
+    answersByQuestionId
+  };
+
+  return { publicQuiz, quizKeyDoc };
 }
 
 /**
@@ -479,7 +529,7 @@ export function validateSeminarImport(rawInput, {
   const updates = [];
 
   // Map existing groups for the same course & semester to detect updates & duplicates
-  const existingSameCourse = existingGroups.filter(g => !g.deletedAt && g.subjectId === declaredSubject && g.semesterId === semesterId);
+  const existingSameCourse = existingGroups.filter(g => !isSoftDeleted(g) && g.subjectId === declaredSubject && g.semesterId === semesterId);
 
   // Build map of students in existing groups that are NOT being replaced by this import
   const incomingKeys = new Set(data.groups.map((g, i) => cleanDisplayName(g.id) || `${declaredSubject}:${semesterId}:G${Number(g.groupNumber || i + 1)}`));
@@ -520,9 +570,13 @@ export function validateSeminarImport(rawInput, {
       seenGroupIds.add(stableId);
     }
 
-    // Strict 1..4 members check
+    // Strict 1..4 string-only members check (reject nested objects/arrays & contact PII)
     const rawMembers = Array.isArray(g.members) ? g.members : [];
-    const members = rawMembers.map(cleanDisplayName).filter(Boolean);
+    const nonStringMember = rawMembers.find(m => typeof m !== 'string');
+    if (nonStringMember !== undefined) {
+      errors.push({ row: rowNum, message: `المجموعة #${groupNumber || rowNum}: يُشترط أن تكون أسماء الأعضاء نصوصاً بسيطة فقط (مرفوض تمرير كائنات أو بيانات اتصال متداخلة).` });
+    }
+    const members = rawMembers.filter(m => typeof m === 'string').map(cleanDisplayName).filter(Boolean);
     if (members.length < MIN_SEMINAR_MEMBERS) {
       errors.push({ row: rowNum, message: `المجموعة #${groupNumber || rowNum}: يجب أن تضم طالباً واحداً على الأقل.` });
     } else if (members.length > MAX_SEMINAR_MEMBERS) {
@@ -536,8 +590,8 @@ export function validateSeminarImport(rawInput, {
     const seenInGroup = new Set();
     const status = Object.keys(SEMINAR_STATUSES).includes(g.status) ? g.status : (g.scheduledDateISO ? 'scheduled' : 'unscheduled');
     members.forEach((mName) => {
-      // Reject private PII leaked into member names (emails / phone numbers)
-      if (/@/.test(mName) || /\b07\d{8,9}\b/.test(mName)) {
+      // Reject private PII leaked into member names (emails / Iraqi phone numbers)
+      if (/@/.test(mName) || /07\d{8,9}/.test(mName) || /\+964\d{9,10}/.test(mName)) {
         errors.push({ row: rowNum, message: `المجموعة #${groupNumber || rowNum}: يُمنع إدراج إيميلات أو أرقام هواتف في أسماء العرض (${mName}).` });
       }
       const norm = normalizeArabicForComparison(mName);
@@ -618,7 +672,8 @@ export function validateSeminarImport(rawInput, {
       status,
       notes: cleanDisplayName(g.notes || ''),
       attachments,
-      publishStatus: 'published'
+      publishStatus: 'published',
+      isDeleted: false
     };
 
     normalizedGroups.push(normalized);
@@ -656,7 +711,11 @@ export function validateSingleSeminarGroup(group, { existingGroups = [] } = {}) 
   if (!COURSE_IDS.includes(group.subjectId)) {
     errors.push('المادة المختارة غير صالحة.');
   }
-  const members = (group.members || []).map(cleanDisplayName).filter(Boolean);
+  const rawMembers = Array.isArray(group.members) ? group.members : [];
+  if (rawMembers.some(m => typeof m !== 'string')) {
+    errors.push('يُشترط أن تكون أسماء الأعضاء نصوصاً بسيطة فقط بدون كائنات متداخلة.');
+  }
+  const members = rawMembers.filter(m => typeof m === 'string').map(cleanDisplayName).filter(Boolean);
   if (members.length < MIN_SEMINAR_MEMBERS) {
     errors.push('يجب إضافة طالب واحد على الأقل في المجموعة.');
   }
@@ -665,7 +724,7 @@ export function validateSingleSeminarGroup(group, { existingGroups = [] } = {}) 
   }
   const seen = new Set();
   for (const m of members) {
-    if (/@/.test(m) || /\b07\d{8,9}\b/.test(m)) {
+    if (/@/.test(m) || /07\d{8,9}/.test(m) || /\+964\d{9,10}/.test(m)) {
       errors.push(`يُمنع إدراج بريد إلكتروني أو رقم هاتف ضمن اسم الطالب (${m}).`);
     }
     const norm = normalizeArabicForComparison(m);
@@ -674,7 +733,7 @@ export function validateSingleSeminarGroup(group, { existingGroups = [] } = {}) 
 
     if (group.status !== 'cancelled') {
       const clash = existingGroups.find(eg =>
-        !eg.deletedAt &&
+        !isSoftDeleted(eg) &&
         eg.id !== group.id &&
         eg.subjectId === group.subjectId &&
         eg.semesterId === group.semesterId &&
@@ -726,12 +785,47 @@ export function validateBackupPayload(rawInput) {
   if (findDangerousFields(data).length > 0) {
     errors.push('تم رفض النسخة الاحتياطية لاحتوائها على شيفرة أو نصوص ضارة.');
   }
-  // Check seminar 4-member invariant in backup as well
+  // Check seminar 4-member invariant, string-only members & zero PII in backup
   if (Array.isArray(data.data?.seminars)) {
-    const overLimit = data.data.seminars.find(g => Array.isArray(g.members) && g.members.length > MAX_SEMINAR_MEMBERS);
-    if (overLimit) {
-      errors.push(`المجموعة #${overLimit.groupNumber} داخل النسخة الاحتياطية تتجاوز حد 4 طلاب.`);
+    for (const g of data.data.seminars) {
+      if (!Array.isArray(g.members) || g.members.length < MIN_SEMINAR_MEMBERS || g.members.length > MAX_SEMINAR_MEMBERS) {
+        errors.push(`المجموعة #${g.groupNumber} داخل النسخة الاحتياطية تخالف شرط العدد (1 إلى ${MAX_SEMINAR_MEMBERS}).`);
+      } else if (g.members.some(m => typeof m !== 'string' || /@/.test(m) || /07\d{8,9}/.test(m) || /\+964\d{9,10}/.test(m))) {
+        errors.push(`المجموعة #${g.groupNumber} داخل النسخة الاحتياطية تحتوي عضواً غير صالح أو بيانات اتصال خاصة.`);
+      }
     }
+  }
+  // Check semester & course relational integrity
+  const semIds = new Set((data.data?.semesters || []).map(s => s?.id).filter(Boolean));
+  if (!data.data?.portalSettings?.activeSemesterId || !semIds.has(data.data.portalSettings.activeSemesterId)) {
+    errors.push('الفصل النشط في إعدادات النسخة الاحتياطية (activeSemesterId) غير موجود ضمن data.semesters.');
+  }
+  const courseIds = new Set((data.data?.courses || []).map(c => c?.id).filter(Boolean));
+  for (const cid of COURSE_IDS) {
+    if (!courseIds.has(cid)) {
+      errors.push(`المادة الأساسية (${cid}) مفقودة من data.courses في النسخة الاحتياطية.`);
+    }
+  }
+  for (const col of ['materials', 'examAnnouncements', 'practiceQuizzes', 'seminars', 'schedule']) {
+    for (const item of (data.data?.[col] || [])) {
+      if (item?.subjectId && !COURSE_IDS.includes(item.subjectId)) {
+        errors.push(`عنصر في (${col}) يشير لمادة غير معروفة (${item.subjectId}).`);
+      }
+      if (item?.semesterId && !semIds.has(item.semesterId)) {
+        errors.push(`عنصر في (${col}) يشير لفصل غير موجود (${item.semesterId}).`);
+      }
+    }
+  }
+  for (const hw of (data.data?.mathHomeworks || [])) {
+    if (hw?.subjectId && hw.subjectId !== 'MT101') {
+      errors.push(`واجب رياضيات في النسخة الاحتياطية يشير لمادة غير MT101 (${hw.subjectId}).`);
+    }
+    if (hw?.semesterId && !semIds.has(hw.semesterId)) {
+      errors.push(`واجب رياضيات يشير لفصل غير موجود (${hw.semesterId}).`);
+    }
+  }
+  if (data.data?.quizKeys !== undefined && (typeof data.data.quizKeys !== 'object' || Array.isArray(data.data.quizKeys) || data.data.quizKeys === null)) {
+    errors.push('الحقل (data.quizKeys) يجب أن يكون كائناً صالحاً.');
   }
   if (errors.length > 0) return { ok: false, errors };
 

@@ -2,6 +2,7 @@ import {
   DAYS_AR,
   EXAM_STATUSES,
   MATERIAL_CATEGORIES,
+  PORTAL_BUILD_META,
   SEMINAR_STATUSES,
   TOPIC_SOURCES
 } from '../core/constants.js';
@@ -26,6 +27,7 @@ import {
   loadLocalQuizAttempts,
   saveLocalQuizAttempt
 } from '../features/quiz-engine.js';
+import { resolveHomeScheduleSummary } from '../features/schedule-summary.js';
 import {
   findNextUpcomingSeminar,
   listPublicSeminars
@@ -49,8 +51,22 @@ const uiState = {
   quizAnswers: {},
   quizCurrentIndex: 0,
   quizResult: null,
-  quizImmediateChecked: new Set()
+  quizImmediateChecked: new Set(),
+  quizImmediateKeys: null,
+  quizImmediateKeysForId: null
 };
+
+let lastHomeScheduleSignature = '';
+let scheduleTransitionTimerId = null;
+
+function registerBuildMeta() {
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.dataset.portalBuild = PORTAL_BUILD_META.version;
+  }
+  if (typeof window !== 'undefined') {
+    window.__PORTAL_BUILD__ = { ...PORTAL_BUILD_META };
+  }
+}
 
 function applyTheme(mode) {
   document.documentElement.classList.toggle('dark', mode === 'dark');
@@ -237,25 +253,70 @@ function renderSeminarCard(grp, pub, isNext = false) {
 }
 
 // ============================================================================
-// HOME VIEW — Clean, Focused, Scannable (Zero Walls of Text!)
+// HOME VIEW — Approved Order:
+//   1. Announcements (التبليغات)
+//   2. Upcoming Quizzes & Exams (الكوزات والامتحانات القادمة)
+//   3. Courses Navigation Cards (بطاقات المواد — بدون قائمة ملفات المحاضرات)
+//   4. Dynamic Baghdad Schedule Summary (ملخص الجدول الدراسي — آخر قسم قبل التذييل)
 // ============================================================================
+function renderScheduleSummaryInner(pub, summary) {
+  if (summary.kind === 'empty' || summary.kind === 'invalid_time') {
+    return `
+      <div class="panel-head">
+        <h2 class="panel-title">${icon('calendar', 17)} ${escapeHtml(summary.heading)}</h2>
+        <a href="#schedule" class="btn btn-sm btn-ghost">الجدول الكامل</a>
+      </div>
+      <p class="field-hint" style="margin:0;">${escapeHtml(summary.message)}</p>
+    `;
+  }
+
+  return `
+    <div class="row-between">
+      <div class="row-wrap">
+        <h2 class="panel-title">${icon('calendar', 17)} ${escapeHtml(summary.heading)}</h2>
+        <span class="badge ${summary.isToday ? 'badge-accent' : ''}">${escapeHtml(summary.dateLabelAr)}</span>
+      </div>
+      <a href="#schedule" class="btn btn-sm btn-ghost">الجدول الكامل</a>
+    </div>
+    <div class="grid grid-2">
+      ${summary.slots.map(s => {
+        const c = courseById(pub, s.subjectId);
+        return `<a href="#course/${escapeHtml(s.subjectId)}" class="list-row" style="background:var(--surface-2);">
+          <div>
+            <strong>${escapeHtml(c?.nameAr || s.subjectId)}</strong>
+            <div class="field-hint">${escapeHtml(c?.instructor || '')}</div>
+          </div>
+          <div style="text-align:left;">
+            <div class="mono" style="font-size:0.82rem; font-weight:600;">${escapeHtml(s.timeLabel)}</div>
+            <span class="badge mono">${escapeHtml(s.room)}</span>
+          </div>
+        </a>`;
+      }).join('')}
+    </div>
+  `;
+}
+
+function scheduleSignature(summary) {
+  const slotIds = (summary.slots || []).map(s => `${s.id}:${s.start}-${s.end}`).join(',');
+  return `${summary.kind}|${summary.dateKey || ''}|${slotIds}`;
+}
+
 function renderHomeView(pub) {
   const semId = pub.portalSettings.activeSemesterId;
-  const nowParts = getBaghdadParts(new Date());
-  const todayIdx = nowParts?.dayIndex ?? 0;
-  const todaySlots = pub.schedule.filter(s => s.day === todayIdx).sort((a, b) => a.start.localeCompare(b.start));
-
   const activeAnns = pub.announcements
     .filter(a => a.semesterId === semId)
     .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
   const activeExams = pub.examAnnouncements.filter(e => e.semesterId === semId);
-  const { upcoming: upcomingExams } = partitionExamAnnouncements(activeExams);
+  const { upcoming: upcomingExams, postponedTbd } = partitionExamAnnouncements(activeExams);
   const nearestExam = upcomingExams[0] || null;
   const activeMathHws = selectMathHomeworksForBooklet(pub.mathHomeworks, { semesterId: semId });
   const activeQuizzes = pub.practiceQuizzes.filter(q => q.semesterId === semId);
   const activeSeminars = listPublicSeminars(pub.seminars, { semesterId: semId });
 
-  // Quick Search Results
+  const scheduleSummary = resolveHomeScheduleSummary(pub.schedule, { semesterId: semId, nowInput: new Date() });
+  lastHomeScheduleSignature = scheduleSignature(scheduleSummary);
+
+  // Quick Search Results (shown only while searching >= 2 chars)
   const q = uiState.searchQuery.trim().toLowerCase();
   let searchResultsHtml = '';
   if (q.length >= 2) {
@@ -283,52 +344,22 @@ function renderHomeView(pub) {
     `;
   }
 
-  // Compact Today / Next Event Strip
-  let focusStripHtml = '';
-  if (nearestExam) {
+  const nearestCountdownHtml = nearestExam && nearestExam.dateISO ? (() => {
     const cd = computeCountdown(nearestExam.dateISO);
-    const c = courseById(pub, nearestExam.subjectId);
-    focusStripHtml = `
-      <section class="card card-pad row-between" style="border-color:color-mix(in srgb, var(--accent) 40%, var(--border));">
-        <div class="stack-sm" style="gap:4px;">
-          <div class="row-wrap">
-            <span class="badge badge-accent">أقرب موعد</span>
-            ${courseChip(c)}
-            ${nearestExam.room ? `<span class="badge mono">${escapeHtml(nearestExam.room)}</span>` : ''}
-          </div>
-          <strong style="font-size:1rem;">${escapeHtml(nearestExam.title)}</strong>
-          <span class="field-hint">${escapeHtml(formatBaghdadDateTime(nearestExam.dateISO))}</span>
-        </div>
-        <div class="countdown-cells" style="min-width:190px;">
-          <div class="countdown-cell"><div class="countdown-num">${cd.days}</div><div class="countdown-lbl">يوم</div></div>
-          <div class="countdown-cell"><div class="countdown-num">${cd.hours}</div><div class="countdown-lbl">ساعة</div></div>
-          <div class="countdown-cell"><div class="countdown-num">${cd.mins}</div><div class="countdown-lbl">دقيقة</div></div>
-        </div>
-      </section>
+    return `
+      <div class="countdown-cells" id="homeNearestCountdown" style="max-width:260px;">
+        <div class="countdown-cell"><div class="countdown-num">${cd.days}</div><div class="countdown-lbl">يوم</div></div>
+        <div class="countdown-cell"><div class="countdown-num">${cd.hours}</div><div class="countdown-lbl">ساعة</div></div>
+        <div class="countdown-cell"><div class="countdown-num">${cd.mins}</div><div class="countdown-lbl">دقيقة</div></div>
+      </div>
     `;
-  } else if (todaySlots.length) {
-    focusStripHtml = `
-      <section class="card card-pad stack-sm" style="border-color:color-mix(in srgb, var(--accent) 35%, var(--border));">
-        <div class="row-between">
-          <h2 class="panel-title">${icon('calendar', 17)} محاضرات اليوم (${escapeHtml(nowParts.dayNameAr)})</h2>
-          <a href="#schedule" class="btn btn-sm btn-ghost">الجدول</a>
-        </div>
-        <div class="grid grid-2">
-          ${todaySlots.map(s => {
-            const c = courseById(pub, s.subjectId);
-            return `<a href="#course/${escapeHtml(s.subjectId)}" class="list-row" style="background:var(--surface-2);">
-              <div><strong>${escapeHtml(c?.nameAr || s.subjectId)}</strong><div class="field-hint">${escapeHtml(c?.instructor || '')}</div></div>
-              <div style="text-align:left;"><div class="mono" style="font-size:0.82rem; font-weight:600;">${escapeHtml(s.timeLabel)}</div><span class="badge mono">${escapeHtml(s.room)}</span></div>
-            </a>`;
-          }).join('')}
-        </div>
-      </section>
-    `;
-  }
+  })() : '';
+
+  const homeExamsList = [...upcomingExams, ...postponedTbd];
 
   return `
     <div class="stack-lg">
-      <!-- Clean Search & Quick Actions -->
+      <!-- Compact Header & Search -->
       <section class="stack-sm">
         <div class="row-between">
           <div>
@@ -347,50 +378,71 @@ function renderHomeView(pub) {
       </section>
 
       ${searchResultsHtml}
-      ${focusStripHtml}
 
-      <!-- 6 Section B Courses (Primary Entry Point for Students) -->
-      <section class="stack-sm">
+      <!-- 1. Announcements FIRST -->
+      <section id="homeAnnouncementsSection" class="card card-pad stack-sm">
+        <div class="panel-head">
+          <h2 class="panel-title">${icon('megaphone', 17)} التبليغات</h2>
+          ${activeAnns.length ? `<span class="badge mono">${activeAnns.length}</span>` : ''}
+        </div>
+        ${activeAnns.length ? activeAnns.slice(0, 4).map(a => {
+          const course = a.subjectId ? courseById(pub, a.subjectId) : null;
+          return `
+            <article style="padding:11px 13px; border-radius:var(--radius-sm); background:var(--surface-2); border:1px solid var(--border);">
+              <div class="row-between" style="margin-bottom:4px;">
+                <strong style="font-size:0.94rem;" class="wrap-anywhere">${escapeHtml(a.title)}</strong>
+                <div class="row-wrap" style="gap:6px;">
+                  ${course ? courseChip(course) : ''}
+                  ${a.pinned ? '<span class="badge badge-accent">مثبت</span>' : ''}
+                </div>
+              </div>
+              <p class="field-hint wrap-anywhere" style="margin:0;">${escapeHtml(a.body)}</p>
+            </article>
+          `;
+        }).join('') : '<p class="field-hint" style="margin:0;">لا توجد تبليغات منشورة حالياً.</p>'}
+      </section>
+
+      <!-- 2. Upcoming Quizzes & Exams SECOND -->
+      <section id="homeExamsSection" class="stack-sm">
+        <div class="panel-head">
+          <h2 class="panel-title">${icon('clipboard', 17)} الكوزات والامتحانات القادمة</h2>
+          <a href="#exams" class="btn btn-sm btn-ghost">كل الكوزات</a>
+        </div>
+        ${nearestCountdownHtml}
+        ${homeExamsList.length
+          ? `<div class="grid grid-2">${homeExamsList.slice(0, 4).map(ex => renderExamCard(ex, pub)).join('')}</div>`
+          : `<div class="card card-pad"><p class="field-hint" style="margin:0;">لا توجد مواعيد كوزات أو امتحانات قادمة مسجلة حالياً.</p></div>`}
+      </section>
+
+      <!-- 3. Courses Navigation Cards (NO lectures/materials file list on Home!) -->
+      <section id="homeCoursesSection" class="stack-sm">
         <div class="panel-head">
           <h2 class="panel-title">${icon('book', 17)} المواد الدراسية</h2>
-          <a href="#schedule" class="btn btn-sm btn-ghost">الجدول الأسبوعي</a>
+          <a href="#courses" class="btn btn-sm btn-ghost">عرض الكل</a>
         </div>
         <div class="grid grid-3">
           ${pub.courses.map(c => renderCourseCard(c, pub)).join('')}
         </div>
-      </section>
-
-      <!-- Compact Summary Strip: Announcements + Quick Links -->
-      <div class="grid grid-2">
-        <section class="card card-pad stack-sm">
-          <h2 class="panel-title">${icon('megaphone', 17)} التبليغات</h2>
-          ${activeAnns.length ? activeAnns.slice(0, 3).map(a => `
-            <div style="padding:10px 12px; border-radius:var(--radius-sm); background:var(--surface-2); border:1px solid var(--border);">
-              <div class="row-between" style="margin-bottom:4px;">
-                <strong style="font-size:0.9rem;" class="wrap-anywhere">${escapeHtml(a.title)}</strong>
-                ${a.pinned ? '<span class="badge badge-accent">مثبت</span>' : ''}
-              </div>
-              <p class="field-hint wrap-anywhere" style="margin:0;">${escapeHtml(a.body)}</p>
-            </div>
-          `).join('') : '<p class="field-hint" style="margin:0;">لا توجد تبليغات حالياً.</p>'}
-        </section>
-
-        <section class="card card-pad stack-sm">
-          <h2 class="panel-title">${icon('clipboard', 17)} وصول سريع</h2>
+        <div class="grid grid-3">
           <a href="#course/MT101/homework" class="list-row" style="background:var(--surface-2);">
             <span>دفتر واجبات الرياضيات 1</span>
             <span class="badge badge-accent mono">${activeMathHws.length} واجب</span>
           </a>
           <a href="#exams" class="list-row" style="background:var(--surface-2);">
-            <span>الكوزات والاختبارات التدريبية</span>
-            <span class="badge mono">${upcomingExams.length} موعد · ${activeQuizzes.length} اختبار</span>
+            <span>الاختبارات التدريبية</span>
+            <span class="badge mono">${activeQuizzes.length} اختبار</span>
           </a>
           <a href="#seminars" class="list-row" style="background:var(--surface-2);">
             <span>السمنرات وكروبات الشعبة</span>
             <span class="badge mono">${activeSeminars.length} كروب</span>
           </a>
-        </section>
-      </div>
+        </div>
+      </section>
+
+      <!-- 4. Dynamic Baghdad Schedule Summary LAST (Right Before Footer!) -->
+      <section id="homeScheduleSummarySection" class="card card-pad stack-sm" data-schedule-kind="${escapeHtml(scheduleSummary.kind)}" data-schedule-date-key="${escapeHtml(scheduleSummary.dateKey || '')}" style="${scheduleSummary.isToday ? 'border-color:color-mix(in srgb, var(--accent) 42%, var(--border));' : ''}">
+        ${renderScheduleSummaryInner(pub, scheduleSummary)}
+      </section>
     </div>
   `;
 }
@@ -480,7 +532,7 @@ function renderCourseDetailView(pub, courseId, routeTab) {
         <div class="stack">
           <div class="row-between">
             <strong style="font-size:0.95rem;">دفتر واجبات الرياضيات 1</strong>
-            <button type="button" class="btn btn-primary btn-sm" id="exportAllMathPdfBtn">${icon('printer', 15)}<span>تصدير الدفتر PDF</span></button>
+            <button type="button" class="btn btn-primary btn-sm" id="exportAllMathPdfBtn">${icon('printer', 15)}<span>طباعة / حفظ الدفتر PDF</span></button>
           </div>
           ${mathHws.length ? mathHws.map(hw => {
             const rev = uiState.mathRevealed.has(hw.id);
@@ -494,7 +546,7 @@ function renderCourseDetailView(pub, courseId, routeTab) {
                     <span class="badge ${hw.solutionStatus === 'complete' ? 'badge-ok' : 'badge-warn'}">${hw.solutionStatus === 'complete' ? 'محلول' : 'الحل ناقص'}</span>
                     ${hw.date ? `<span class="field-hint mono">${escapeHtml(hw.date)}</span>` : ''}
                   </div>
-                  <button type="button" class="btn btn-sm" data-export-single-hw="${escapeHtml(hw.id)}">${icon('download', 14)}<span>PDF</span></button>
+                  <button type="button" class="btn btn-sm" data-export-single-hw="${escapeHtml(hw.id)}">${icon('download', 14)}<span>طباعة / PDF</span></button>
                 </div>
                 <strong style="font-size:0.98rem;">${escapeHtml(hw.title)}</strong>
                 <div class="math-q-box wrap-anywhere">${renderMathSafeHtml(hw.questionsText)}</div>
@@ -667,9 +719,30 @@ function renderQuizRunnerView(pub, quizId) {
     uiState.quizCurrentIndex = 0;
     uiState.quizResult = null;
     uiState.quizImmediateChecked = new Set();
+    uiState.quizImmediateKeys = null;
+    uiState.quizImmediateKeysForId = null;
+  }
+
+  const gradingMode = quiz.gradingMode || ((quiz.hideAnswersBeforeSubmit || quiz.answerVisibility === 'score_only') ? 'server_hidden_keys' : 'client_open_key');
+  if (pub.mode === 'firebase' && gradingMode === 'server_hidden_keys' && !pub.functionsGradingEnabled) {
+    return `<div class="stack"><a href="#exams" class="btn btn-sm btn-ghost">${icon('chevronRight', 15)}<span>العودة</span></a><div class="callout callout-warn"><span>هذا الاختبار يعتمد نمط إخفاء الإجابات (<code>score_only</code>) المعطّل حالياً حتى تفعيل دالة التصحيح الخلفية <code>gradePracticeQuiz</code> على خطة Blaze.</span></div></div>`;
+  }
+  if (pub.mode === 'firebase' && gradingMode === 'client_open_key' && pub.portalSettings.allowOpenKeyClientQuizzes !== true) {
+    return `<div class="stack"><a href="#exams" class="btn btn-sm btn-ghost">${icon('chevronRight', 15)}<span>العودة</span></a><div class="callout callout-warn"><span>الاختبارات التدريبية مفتوحة الإجابات لم تُفعّل بعد من قبل مالك البوابة (محسن) في إعدادات الإدارة.</span></div></div>`;
+  }
+
+  if (quiz.answerVisibility === 'immediate' && gradingMode === 'client_open_key' && uiState.quizImmediateKeysForId !== quiz.id) {
+    uiState.quizImmediateKeysForId = quiz.id;
+    store.getOpenQuizKeysForImmediateMode(quiz.id).then((keys) => {
+      if (uiState.activeQuizId === quiz.id) {
+        uiState.quizImmediateKeys = keys;
+        renderApp();
+      }
+    });
   }
 
   const questions = quiz.questions || [];
+  if (!questions.length) return '<div class="callout callout-warn">أسئلة الاختبار غير متاحة بعد؛ أعد المحاولة بعد اكتمال الحفظ.</div>';
   const curIdx = Math.max(0, Math.min(uiState.quizCurrentIndex, questions.length - 1));
   const curQ = questions[curIdx];
 
@@ -707,6 +780,7 @@ function renderQuizRunnerView(pub, quizId) {
 
   const currentVal = uiState.quizAnswers[curQ.id] ?? '';
   const checked = quiz.answerVisibility === 'immediate' && uiState.quizImmediateChecked.has(curQ.id);
+  const immKey = checked ? uiState.quizImmediateKeys?.[curQ.id] : null;
 
   return `
     <div class="stack">
@@ -714,6 +788,7 @@ function renderQuizRunnerView(pub, quizId) {
         <a href="#exams" class="btn btn-sm btn-ghost">${icon('chevronRight', 15)}<span>إلغاء</span></a>
         <span class="badge mono">سؤال ${curIdx + 1} / ${questions.length}</span>
       </div>
+      <div class="field-hint">اختبار تدريبي شخصي مفتوح الإجابات — لا يُعد درجة رسمية أو امتحاناً محمياً.</div>
       <div class="pill-scroll">
         ${questions.map((q, i) => {
           const done = uiState.quizAnswers[q.id] !== undefined && String(uiState.quizAnswers[q.id]).trim() !== '';
@@ -727,10 +802,10 @@ function renderQuizRunnerView(pub, quizId) {
           : `<div class="stack-sm">${(curQ.options || []).map(o => {
               const sel = currentVal === o.id;
               let cls = sel ? 'selected' : '';
-              if (checked && curQ.correctOptionId) cls = o.id === curQ.correctOptionId ? 'correct' : (sel ? 'wrong' : '');
+              if (checked && immKey?.correctOptionId) cls = o.id === immKey.correctOptionId ? 'correct' : (sel ? 'wrong' : '');
               return `<button type="button" data-quiz-opt="${escapeHtml(o.id)}" data-quiz-qid="${escapeHtml(curQ.id)}" class="quiz-opt ${cls}">${escapeHtml(o.text)}</button>`;
             }).join('')}</div>`}
-        ${checked && curQ.explanation ? `<div class="field-hint">${escapeHtml(curQ.explanation)}</div>` : ''}
+        ${checked && immKey?.explanation ? `<div class="field-hint">${escapeHtml(immKey.explanation)}</div>` : ''}
         <div class="row-between" style="padding-top:10px; border-top:1px solid var(--border);">
           <div class="row-wrap">
             <button type="button" class="btn btn-sm" id="quizPrevBtn" ${curIdx === 0 ? 'disabled' : ''}>السابق</button>
@@ -899,13 +974,77 @@ document.addEventListener('change', (e) => {
   else if (e.target.id === 'archiveSemesterSelect') { uiState.archiveSemesterId = e.target.value; renderApp(); }
 });
 
-window.addEventListener('hashchange', () => { renderApp(); window.scrollTo({ top: 0, behavior: 'smooth' }); });
+function scheduleNextHomeTick() {
+  if (scheduleTransitionTimerId) {
+    clearTimeout(scheduleTransitionTimerId);
+    scheduleTransitionTimerId = null;
+  }
+  const pub = store.getPublicState();
+  const summary = resolveHomeScheduleSummary(pub.schedule, {
+    semesterId: pub.portalSettings.activeSemesterId,
+    nowInput: new Date()
+  });
+  if (Number.isFinite(summary.nextTransitionMs) && summary.nextTransitionMs > 0) {
+    const delay = Math.min(summary.nextTransitionMs + 250, 3600 * 1000);
+    scheduleTransitionTimerId = setTimeout(() => {
+      refreshLiveTimeAndHomeIfNeeded();
+    }, delay);
+  }
+}
 
+function refreshLiveTimeAndHomeIfNeeded() {
+  updateClock();
+  const route = parseRoute();
+  if (route.view === 'home') {
+    const pub = store.getPublicState();
+    const semId = pub.portalSettings.activeSemesterId;
+    const summary = resolveHomeScheduleSummary(pub.schedule, { semesterId: semId, nowInput: new Date() });
+    const nextSig = scheduleSignature(summary);
+    if (nextSig !== lastHomeScheduleSignature) {
+      lastHomeScheduleSignature = nextSig;
+      const sec = document.getElementById('homeScheduleSummarySection');
+      if (sec) {
+        sec.dataset.scheduleKind = summary.kind;
+        sec.dataset.scheduleDateKey = summary.dateKey || '';
+        sec.style.borderColor = summary.isToday ? 'color-mix(in srgb, var(--accent) 42%, var(--border))' : '';
+        sec.innerHTML = renderScheduleSummaryInner(pub, summary);
+      } else {
+        renderApp();
+      }
+    }
+    const cdEl = document.getElementById('homeNearestCountdown');
+    if (cdEl) {
+      const { upcoming } = partitionExamAnnouncements(pub.examAnnouncements.filter(e => e.semesterId === semId));
+      const nearest = upcoming[0];
+      if (nearest && nearest.dateISO) {
+        const cd = computeCountdown(nearest.dateISO);
+        const nums = cdEl.querySelectorAll('.countdown-num');
+        if (nums.length === 3) {
+          nums[0].textContent = String(cd.days);
+          nums[1].textContent = String(cd.hours);
+          nums[2].textContent = String(cd.mins);
+        }
+      } else {
+        renderApp();
+      }
+    }
+  }
+  scheduleNextHomeTick();
+}
+
+window.addEventListener('hashchange', () => { renderApp(); scheduleNextHomeTick(); window.scrollTo({ top: 0, behavior: 'smooth' }); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') refreshLiveTimeAndHomeIfNeeded();
+});
+window.addEventListener('focus', () => refreshLiveTimeAndHomeIfNeeded());
+window.addEventListener('pageshow', () => refreshLiveTimeAndHomeIfNeeded());
+
+registerBuildMeta();
 initStaticChrome();
 updateClock();
-setInterval(updateClock, 30000);
-store.subscribe(() => renderApp());
-store.init().then(() => renderApp()).catch(err => {
+setInterval(refreshLiveTimeAndHomeIfNeeded, 30000);
+store.subscribe(() => { renderApp(); scheduleNextHomeTick(); });
+store.init({ isAdminSurface: false }).then(() => { renderApp(); scheduleNextHomeTick(); }).catch(err => {
   const root = document.getElementById('appRoot');
   if (root) root.innerHTML = `<div class="callout callout-danger">${escapeHtml(err.message)}</div>`;
 });

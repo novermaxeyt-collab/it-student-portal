@@ -6,3 +6,7 @@ firebase/functions/node_modules/
 node_modules/
 .firebase/
 *.log
+
+work/
+outputs/
+**/node_modules/

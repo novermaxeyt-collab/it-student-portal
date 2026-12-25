@@ -1,3 +1,4 @@
+import { isSoftDeleted } from '../core/rbac.js';
 import { cleanDisplayName, normalizeArabicForComparison, stripPrivateContactFields } from '../core/sanitize.js';
 import { classifyDateRelative, parseValidTimestamp } from '../core/time.js';
 
@@ -10,7 +11,7 @@ export function listPublicSeminars(seminars, { subjectId = '', semesterId = '', 
 
   return (seminars || [])
     .filter(g => {
-      if (g.deletedAt) return false;
+      if (isSoftDeleted(g)) return false;
       if (g.publishStatus && g.publishStatus !== 'published') return false;
       if (semesterId && g.semesterId !== semesterId) return false;
       if (subjectId && g.subjectId !== subjectId) return false;
@@ -35,7 +36,7 @@ export function listPublicSeminars(seminars, { subjectId = '', semesterId = '', 
  */
 export function findNextUpcomingSeminar(groups, nowInput = new Date()) {
   const candidates = (groups || [])
-    .filter(g => !g.deletedAt && ['scheduled', 'postponed'].includes(g.status) && g.scheduledDateISO)
+    .filter(g => !isSoftDeleted(g) && ['scheduled', 'postponed'].includes(g.status) && g.scheduledDateISO)
     .filter(g => classifyDateRelative(g.scheduledDateISO, nowInput).isUpcoming)
     .sort((a, b) => (parseValidTimestamp(a.scheduledDateISO) ?? Infinity) - (parseValidTimestamp(b.scheduledDateISO) ?? Infinity));
 

@@ -23,17 +23,36 @@ export function getBaghdadParts(nowInput = new Date()) {
     map[part.type] = part.value;
   }
   const dayMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
-  const hour = map.hour === '24' ? '00' : map.hour;
+  const hourStr = map.hour === '24' ? '00' : map.hour;
   return {
     year: Number(map.year),
     month: Number(map.month),
     day: Number(map.day),
+    hour: Number(hourStr),
+    minute: Number(map.minute),
+    second: Number(map.second),
     dayIndex: dayMap[map.weekday] ?? 0,
     dayNameAr: DAYS_AR[dayMap[map.weekday] ?? 0],
     dateKey: `${map.year}-${map.month}-${map.day}`,
-    timeStr: `${hour}:${map.minute}`,
-    isoBaghdad: `${map.year}-${map.month}-${map.day}T${hour}:${map.minute}:${map.second}+03:00`
+    timeStr: `${hourStr}:${map.minute}`,
+    isoBaghdad: `${map.year}-${map.month}-${map.day}T${hourStr}:${map.minute}:${map.second}+03:00`
   };
+}
+
+/**
+ * Strictly parse a 24-hour HH:MM string into total minutes since midnight (0..1439).
+ * Returns null for invalid or malformed values.
+ */
+export function parseTimeHHMM(timeStr) {
+  if (typeof timeStr !== 'string') return null;
+  const m = timeStr.trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (!Number.isInteger(h) || !Number.isInteger(min) || h < 0 || h > 23 || min < 0 || min > 59) {
+    return null;
+  }
+  return h * 60 + min;
 }
 
 /**

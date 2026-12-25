@@ -24,7 +24,9 @@ const MIME = {
 
 const server = http.createServer((req, res) => {
   const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
-  const cleanRel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+  // Support testing GitHub Pages subpath (/it-student-portal/...) identically to root
+  const normalizedPath = urlPath.replace(/^\/it-student-portal(?=\/|$)/, '') || '/';
+  const cleanRel = normalizedPath === '/' ? 'index.html' : normalizedPath.replace(/^\/+/, '');
   const fullPath = path.resolve(ROOT, cleanRel);
 
   // Prevent directory traversal outside workspace root

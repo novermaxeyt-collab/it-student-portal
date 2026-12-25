@@ -1,26 +1,28 @@
 import { PORTAL_SECTION, SCHEMA_VERSIONS } from '../core/constants.js';
+import { isSoftDeleted } from '../core/rbac.js';
 import { getBaghdadParts } from '../core/time.js';
 import { validateBackupPayload } from '../core/validators.js';
 
 /**
- * Collect every external/Storage attachment reference across the portal so backup
- * clearly documents what stays as Drive links and what needs separate Storage file backup.
+ * Collect every external/Drive/Storage attachment reference across the portal so backup
+ * clearly documents what stays as Drive links and what needs separate binary backup.
  */
 export function buildAttachmentManifest(state) {
   const manifest = [];
   for (const m of (state.materials || [])) {
-    if (!m.url) continue;
+    if (!m.url || isSoftDeleted(m)) continue;
     manifest.push({
       entityType: 'material',
       entityId: m.id,
       subjectId: m.subjectId,
       title: m.title,
       url: m.url,
-      storageType: m.sourceType || (m.url.includes('drive.google.com') ? 'drive' : 'storage'),
+      storageType: m.sourceType || (m.url.includes('drive.google.com') ? 'drive' : 'link'),
       requiresSeparateBinaryBackup: m.sourceType === 'storage'
     });
   }
   for (const hw of (state.mathHomeworks || [])) {
+    if (isSoftDeleted(hw)) continue;
     for (const att of (hw.attachments || [])) {
       manifest.push({
         entityType: 'math_homework',
@@ -34,6 +36,7 @@ export function buildAttachmentManifest(state) {
     }
   }
   for (const s of (state.seminars || [])) {
+    if (isSoftDeleted(s)) continue;
     for (const att of (s.attachments || [])) {
       manifest.push({
         entityType: 'seminar',
@@ -51,6 +54,7 @@ export function buildAttachmentManifest(state) {
 
 /**
  * Export a versioned, verifiable JSON backup snapshot of Section B portal.
+ * Includes separated `quizKeys` so restored quizzes retain grading keys without leaking into public docs.
  * Strips any secrets; never exports passwords or auth tokens.
  */
 export function createBackupSnapshot(state, actorName = 'محسن') {
@@ -65,11 +69,12 @@ export function createBackupSnapshot(state, actorName = 'محسن') {
     createdAt: a.createdAt
   }));
 
-  return {
+  const snapshot = {
     schemaVersion: SCHEMA_VERSIONS.PORTAL_BACKUP,
     section: PORTAL_SECTION,
     exportedAt: now,
     exportedBy: actorName,
+    binaryFilesDisclaimer: 'ملف JSON يحفظ البيانات وروابط الملفات (Google Drive/HTTPS) فقط، ولا ينسخ الملفات الثنائية الخارجية أو مرفقات Storage.',
     attachmentManifest: buildAttachmentManifest(state),
     data: {
       portalSettings: state.portalSettings,
@@ -81,34 +86,74 @@ export function createBackupSnapshot(state, actorName = 'محسن') {
       announcements: state.announcements || [],
       examAnnouncements: state.examAnnouncements || [],
       practiceQuizzes: state.practiceQuizzes || [],
+      quizKeys: structuredClone(state.quizKeys || {}),
       seminars: state.seminars || [],
       tasks: state.tasks || [],
       admins: safeAdmins,
       trash: state.trash || []
     }
   };
+  return structuredClone(snapshot);
+}
+
+function computeCollectionDiff(currentList = [], incomingList = [], idField = 'id') {
+  const curMap = new Map(currentList.map(item => [item?.[idField], item]));
+  const incMap = new Map(incomingList.map(item => [item?.[idField], item]));
+  let toAdd = 0;
+  let toUpdate = 0;
+  let toDelete = 0;
+  for (const [id, inc] of incMap.entries()) {
+    if (!curMap.has(id)) toAdd++;
+    else if (JSON.stringify(curMap.get(id)) !== JSON.stringify(inc)) toUpdate++;
+  }
+  for (const id of curMap.keys()) {
+    if (!incMap.has(id)) toDelete++;
+  }
+  return {
+    current: currentList.length,
+    incoming: incomingList.length,
+    toAdd,
+    toUpdate,
+    toDelete
+  };
 }
 
 /**
- * Preview restoring a validated backup compared against the current state,
- * so newer data is NEVER overwritten without an explicit side-by-side comparison.
+ * Preview restoring a validated backup compared against the current state with real ID-based diffs
+ * (toAdd / toUpdate / toDelete) and batch-count disclosure.
  */
 export function previewBackupRestore(rawInput, currentState) {
   const validation = validateBackupPayload(rawInput);
   if (!validation.ok) return validation;
 
   const incoming = validation.backup.data;
-  const diff = [
-    { key: 'materials', label: 'المحاضرات والملفات', current: (currentState.materials || []).length, incoming: incoming.materials.length },
-    { key: 'mathHomeworks', label: 'واجبات الرياضيات', current: (currentState.mathHomeworks || []).length, incoming: incoming.mathHomeworks.length },
-    { key: 'announcements', label: 'التبليغات', current: (currentState.announcements || []).length, incoming: incoming.announcements.length },
-    { key: 'examAnnouncements', label: 'إعلانات الكوزات والامتحانات', current: (currentState.examAnnouncements || []).length, incoming: incoming.examAnnouncements.length },
-    { key: 'practiceQuizzes', label: 'الاختبارات التدريبية', current: (currentState.practiceQuizzes || []).length, incoming: incoming.practiceQuizzes.length },
-    { key: 'seminars', label: 'مجموعات السمنرات', current: (currentState.seminars || []).length, incoming: incoming.seminars.length },
-    { key: 'semesters', label: 'الفصول الدراسية', current: (currentState.semesters || []).length, incoming: incoming.semesters.length },
-    { key: 'schedule', label: 'حصص الجدول', current: (currentState.schedule || []).length, incoming: incoming.schedule.length }
+  const specs = [
+    ['materials', 'المحاضرات والملفات', 'id'],
+    ['mathHomeworks', 'واجبات الرياضيات', 'id'],
+    ['announcements', 'التبليغات', 'id'],
+    ['examAnnouncements', 'إعلانات الكوزات والامتحانات', 'id'],
+    ['practiceQuizzes', 'الاختبارات التدريبية', 'id'],
+    ['seminars', 'مجموعات السمنرات', 'id'],
+    ['semesters', 'الفصول الدراسية', 'id'],
+    ['schedule', 'حصص الجدول', 'id'],
+    ['courses', 'المواد الدراسية', 'id'],
+    ['tasks', 'مهام الإدارة', 'id'],
+    ['trash', 'سلة المحذوفات', 'trashId']
   ];
 
+  let totalOperations = 1; // settings/portal
+  const diff = specs.map(([key, label, idField]) => {
+    const d = computeCollectionDiff(currentState[key] || [], incoming[key] || [], idField);
+    totalOperations += d.toAdd + d.toUpdate + d.toDelete;
+    return { key, label, ...d };
+  });
+
+  const incomingKeysCount = incoming.quizKeys && typeof incoming.quizKeys === 'object'
+    ? Object.keys(incoming.quizKeys).length
+    : 0;
+  totalOperations += incomingKeysCount;
+
+  const batchCount = Math.max(1, Math.ceil(totalOperations / 400));
   const storageFilesNeeded = (validation.backup.attachmentManifest || []).filter(a => a.requiresSeparateBinaryBackup);
 
   return {
@@ -116,13 +161,18 @@ export function previewBackupRestore(rawInput, currentState) {
     backup: validation.backup,
     summary: validation.summary,
     diff,
-    storageFilesNeeded
+    totalOperations,
+    batchCount,
+    isMultiBatch: batchCount > 1,
+    storageFilesNeeded,
+    binaryFilesDisclaimer: validation.backup.binaryFilesDisclaimer || 'ملف JSON يحفظ البيانات والروابط فقط ولا ينسخ الملفات الثنائية الخارجية.'
   };
 }
 
 /**
  * Create a new semester cleanly without mixing previous semester's schedule or content.
- * Optionally carries over the verified Section B schedule structure to the new semester only if explicitly requested.
+ * Optionally carries over the verified Section B schedule structure using deterministic IDs
+ * (idempotent across retries, never mutating Section B's 6 original slots).
  */
 export function transitionToNewSemester(state, { id, academicYear, name, copySchedule = false }) {
   const cleanId = String(id || '').trim();
@@ -145,20 +195,28 @@ export function transitionToNewSemester(state, { id, academicYear, name, copySch
     archivedAt: null
   });
 
+  const copiedScheduleSlots = [];
   const nextSchedule = [...(state.schedule || [])];
   if (copySchedule) {
-    const prevSlots = (state.schedule || []).filter(s => s.semesterId === prevSemesterId);
-    prevSlots.forEach((slot, idx) => {
-      nextSchedule.push({
+    const prevSlots = (state.schedule || []).filter(s => !isSoftDeleted(s) && s.semesterId === prevSemesterId);
+    for (const slot of prevSlots) {
+      const clonedId = `${slot.id}__${cleanId}`;
+      const cloned = {
         ...slot,
-        id: `${slot.id}-${cleanId}-${idx + 1}`,
-        semesterId: cleanId
-      });
-    });
+        id: clonedId,
+        semesterId: cleanId,
+        isDeleted: false
+      };
+      if (!nextSchedule.some(s => s.id === clonedId)) {
+        nextSchedule.push(cloned);
+      }
+      copiedScheduleSlots.push(cloned);
+    }
   }
 
   return {
     ok: true,
+    copiedScheduleSlots,
     nextState: {
       ...state,
       semesters: nextSemesters,
@@ -182,19 +240,19 @@ export function findAttachmentReferences(state, url, excludeEntityId = null) {
   const refs = [];
 
   for (const m of (state.materials || [])) {
-    if (!m.deletedAt && m.status === 'published' && m.id !== excludeEntityId && m.url === target) {
+    if (!isSoftDeleted(m) && m.status === 'published' && m.id !== excludeEntityId && m.url === target) {
       refs.push({ entityType: 'material', id: m.id, title: m.title });
     }
   }
   for (const hw of (state.mathHomeworks || [])) {
-    if (!hw.deletedAt && hw.status === 'published' && hw.id !== excludeEntityId) {
+    if (!isSoftDeleted(hw) && hw.status === 'published' && hw.id !== excludeEntityId) {
       if ((hw.attachments || []).some(a => a.url === target)) {
         refs.push({ entityType: 'math_homework', id: hw.id, title: hw.title });
       }
     }
   }
   for (const s of (state.seminars || [])) {
-    if (!s.deletedAt && s.publishStatus === 'published' && s.id !== excludeEntityId) {
+    if (!isSoftDeleted(s) && s.publishStatus === 'published' && s.id !== excludeEntityId) {
       if ((s.attachments || []).some(a => a.url === target)) {
         refs.push({ entityType: 'seminar', id: s.id, title: `مجموعة #${s.groupNumber} (${s.subjectId})` });
       }

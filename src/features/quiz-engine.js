@@ -3,32 +3,29 @@ import { getBaghdadParts } from '../core/time.js';
 const LOCAL_ATTEMPTS_KEY = 'section_b_practice_quiz_attempts_v1';
 
 /**
- * Strip answer keys from a quiz payload when `hideAnswersBeforeSubmit` is true,
- * ensuring answer keys are not exposed in student-facing client objects before submission.
+ * Always strip any answer-key fields from a student-facing quiz projection (defense-in-depth).
+ * Note: True security requires keys NEVER to be written to public `practiceQuizzes` docs in the first place.
  */
 export function projectQuizForStudent(quiz) {
   if (!quiz) return null;
-  const hideKeys = Boolean(quiz.hideAnswersBeforeSubmit || quiz.answerVisibility === 'score_only');
   return {
     ...quiz,
     questions: (quiz.questions || []).map(q => {
-      if (hideKeys) {
-        const { correctOptionId, modelAnswer, explanation, ...safeQuestion } = q;
-        return safeQuestion;
-      }
-      return { ...q };
+      const { correctOptionId, modelAnswer, explanation, ...safeQuestion } = q;
+      return safeQuestion;
     })
   };
 }
 
 /**
- * Grade a practice quiz submission.
- * - single_choice & true_false: auto-graded accurately against correctOptionId.
- * - short_text: marked as 'self_review' with modelAnswer shown (never claims infallible auto-grading!).
+ * Grade a practice quiz submission against separated answer keys (`answersByQuestionId`).
+ * - NEVER silently falls back to 0 or missing public keys when `answersByQuestionId` is absent/incomplete.
+ * - single_choice & true_false: auto-graded accurately against `key.correctOptionId`.
+ * - short_text: marked as 'self_review' with `key.modelAnswer` shown (never claims infallible auto-grading!).
  * - Respects quiz.answerVisibility ('after_submit', 'score_only', 'immediate').
  */
-export function gradeQuizAttempt(fullQuiz, userAnswers = {}) {
-  const questions = fullQuiz.questions || [];
+export function gradeQuizAttempt(publicQuiz, userAnswers = {}, answersByQuestionId = null) {
+  const questions = publicQuiz?.questions || [];
   let earnedPoints = 0;
   let autoGradablePoints = 0;
   let totalPoints = 0;
@@ -38,7 +35,8 @@ export function gradeQuizAttempt(fullQuiz, userAnswers = {}) {
   let selfReviewCount = 0;
   const unansweredIds = [];
 
-  const showAnswers = fullQuiz.answerVisibility !== 'score_only';
+  const showAnswers = publicQuiz.answerVisibility !== 'score_only';
+  const hasSeparateKeys = answersByQuestionId && typeof answersByQuestionId === 'object';
 
   const breakdown = questions.map(q => {
     const pts = Number(q.points) || 1;
@@ -48,6 +46,12 @@ export function gradeQuizAttempt(fullQuiz, userAnswers = {}) {
     if (hasAnswer) answeredCount++;
     else unansweredIds.push(q.id);
 
+    const key = hasSeparateKeys ? answersByQuestionId[q.id] : null;
+    if (hasSeparateKeys && !key) {
+      throw new Error(`مفاتيح التصحيح غير مكتملة للسؤال (${q.id}).`);
+    }
+    const sourceKey = hasSeparateKeys ? key : q;
+
     if (q.type === 'short_text') {
       selfReviewCount++;
       return {
@@ -56,14 +60,18 @@ export function gradeQuizAttempt(fullQuiz, userAnswers = {}) {
         points: pts,
         userAnswer: hasAnswer ? String(rawAns).trim() : '',
         status: hasAnswer ? 'self_review' : 'unanswered',
-        modelAnswer: showAnswers ? (q.modelAnswer || '') : null,
-        explanation: showAnswers ? (q.explanation || '') : null,
+        modelAnswer: showAnswers ? (sourceKey.modelAnswer || '') : null,
+        explanation: showAnswers ? (sourceKey.explanation || '') : null,
         reference: q.reference || ''
       };
     }
 
+    if (sourceKey.correctOptionId === undefined || sourceKey.correctOptionId === null || sourceKey.correctOptionId === '') {
+      throw new Error(`مفتاح الإجابة الصحيحة مفقود للسؤال (${q.id}).`);
+    }
+
     autoGradablePoints += pts;
-    const isCorrect = hasAnswer && String(rawAns) === String(q.correctOptionId);
+    const isCorrect = hasAnswer && String(rawAns) === String(sourceKey.correctOptionId);
     if (isCorrect) {
       earnedPoints += pts;
       correctCount++;
@@ -78,8 +86,8 @@ export function gradeQuizAttempt(fullQuiz, userAnswers = {}) {
       earnedPoints: isCorrect ? pts : 0,
       userAnswer: hasAnswer ? String(rawAns) : null,
       status: !hasAnswer ? 'unanswered' : (isCorrect ? 'correct' : 'incorrect'),
-      correctOptionId: showAnswers ? q.correctOptionId : null,
-      explanation: showAnswers ? (q.explanation || '') : null,
+      correctOptionId: showAnswers ? sourceKey.correctOptionId : null,
+      explanation: showAnswers ? (sourceKey.explanation || '') : null,
       reference: q.reference || ''
     };
   });
@@ -87,10 +95,11 @@ export function gradeQuizAttempt(fullQuiz, userAnswers = {}) {
   const percentage = autoGradablePoints > 0 ? Math.round((earnedPoints / autoGradablePoints) * 100) : 0;
 
   return {
-    quizId: fullQuiz.id,
-    subjectId: fullQuiz.subjectId,
+    quizId: publicQuiz.id,
+    subjectId: publicQuiz.subjectId,
     submittedAt: getBaghdadParts(new Date())?.isoBaghdad || new Date().toISOString(),
-    answerVisibility: fullQuiz.answerVisibility,
+    answerVisibility: publicQuiz.answerVisibility,
+    gradingMode: publicQuiz.gradingMode || (publicQuiz.answerVisibility === 'score_only' ? 'server_hidden_keys' : 'client_open_key'),
     earnedPoints: Number(earnedPoints.toFixed(2)),
     autoGradablePoints: Number(autoGradablePoints.toFixed(2)),
     totalPoints: Number(totalPoints.toFixed(2)),

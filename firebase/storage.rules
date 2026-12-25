@@ -1,17 +1,50 @@
 rules_version = '2';
 
+// NOTE: Firebase Storage is NOT active in the current Spark / Google Drive-links stage.
+// Since September 2024, Cloud Storage for Firebase requires the Blaze billing plan
+// (even for the default bucket). Do NOT activate Storage or deploy these rules unless
+// the Owner (Mohsen) explicitly approves Blaze and completes the remaining prerequisites:
+//   1. Wire category-aware draft upload paths (`section-b/drafts/{category}/{subjectId}/{file}`)
+//      instead of uploading drafts to `/published/`.
+//   2. Implement safe draft-to-published file promotion after approval.
+//   3. Implement orphan Storage file cleanup on permanent delete.
+
 service firebase.storage {
   match /b/{bucket}/o {
+    function adminPath() {
+      return /databases/(default)/documents/admins/$(request.auth.uid);
+    }
+
+    function hasAdminDoc() {
+      return request.auth != null && firestore.exists(adminPath());
+    }
+
+    function adminData() {
+      return firestore.get(adminPath()).data;
+    }
+
     function isActiveAdmin() {
-      return request.auth != null
-        && firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid))
-        && firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data.active == true
-        && firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data.role in ['owner', 'rep', 'assistant'];
+      return hasAdminDoc()
+        && adminData().get('active', false) == true
+        && adminData().get('role', '') in ['owner', 'rep', 'assistant'];
     }
 
     function isOwner() {
-      return isActiveAdmin()
-        && firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data.role == 'owner';
+      return isActiveAdmin() && adminData().get('role', '') == 'owner';
+    }
+
+    function hasPerm(permKey) {
+      return isOwner()
+        || (isActiveAdmin()
+            && ('permissions' in adminData())
+            && adminData().permissions is map
+            && adminData().permissions.get(permKey, false) == true);
+    }
+
+    function canWriteCategory(category) {
+      return (category == 'materials' && hasPerm('manageContent'))
+        || (category == 'math' && hasPerm('manageMath'))
+        || (category == 'seminars' && hasPerm('manageSeminars'));
     }
 
     function isAllowedMime() {
@@ -32,7 +65,8 @@ service firebase.storage {
     // Published Section B course materials, math board images, and seminar attachments
     match /section-b/published/{category}/{subjectId}/{fileName} {
       allow read: if true;
-      allow write: if isActiveAdmin()
+      allow write: if canWriteCategory(category)
+        && hasPerm('importAndPublish')
         && category in ['materials', 'math', 'seminars']
         && subjectId in ['PF101', 'AP101', 'MP101', 'MT101', 'HR101', 'EN101']
         && isAllowedMime()
@@ -40,11 +74,15 @@ service firebase.storage {
       allow delete: if isOwner();
     }
 
-    // Draft uploads — strictly Admin-only read/write (never public!)
-    match /section-b/drafts/{allPaths=**} {
+    // Draft uploads — strictly category-permitted admin read/write (never public!)
+    match /section-b/drafts/{category}/{subjectId}/{fileName} {
       allow read: if isActiveAdmin();
-      allow write: if isActiveAdmin() && isAllowedMime() && isSafeSize();
-      allow delete: if isActiveAdmin();
+      allow write: if canWriteCategory(category)
+        && category in ['materials', 'math', 'seminars']
+        && subjectId in ['PF101', 'AP101', 'MP101', 'MT101', 'HR101', 'EN101']
+        && isAllowedMime()
+        && isSafeSize();
+      allow delete: if isOwner() || canWriteCategory(category);
     }
 
     // Backups — Owner-only

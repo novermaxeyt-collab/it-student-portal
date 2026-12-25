@@ -1,4 +1,5 @@
 import { EXAM_STATUSES, EXAM_TYPES } from '../core/constants.js';
+import { isSoftDeleted } from '../core/rbac.js';
 import { classifyDateRelative, parseValidTimestamp } from '../core/time.js';
 
 /**
@@ -96,7 +97,7 @@ export function partitionExamAnnouncements(exams, nowInput = new Date()) {
   const pastOrEnded = [];
 
   for (const exam of exams) {
-    if (exam.deletedAt) continue;
+    if (isSoftDeleted(exam)) continue;
     const state = resolveExamDisplayState(exam, nowInput);
     const enriched = { ...exam, _display: state };
     if (state.bucket === 'upcoming') {
